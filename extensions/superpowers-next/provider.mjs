@@ -7,7 +7,7 @@ import { samePath } from "./paths.mjs";
 import { blockedDiagnostic, ProviderError } from "./diagnostics.mjs";
 import { impactLimits, discoveryLimits } from "./query-limits.mjs";
 
-export const CORTEX_REVISION = "1c955403452d7be54b87681f1f1a26d7e45a7451";
+export const CORTEX_REVISION = "df5623a892abf85ff33cb029c488703afa966ffc";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -66,7 +66,7 @@ function readBoundJson(path) {
   return {data: JSON.parse(raw), digest: hash(raw)};
 }
 
-async function snapshot(root, execute, cli, node) {
+async function snapshot(root, execute, cli, node, revision) {
   const head = (await execute("git", ["rev-parse", "HEAD"], root)).trim();
   if (!/^[a-f0-9]{40,64}$/.test(head)) throw new ProviderError("repo_root_invalid");
   if (!samePath((await execute("git", ["rev-parse", "--show-toplevel"], root)).trim(), root)) throw new ProviderError("repo_root_invalid");
@@ -82,6 +82,7 @@ async function snapshot(root, execute, cli, node) {
   const {data, digest} = metadata;
   if (!isObject(data)) fail("analysis_invalid");
   if (data.commit !== head) fail("analysis_stale");
+  if(data.analyzer?.revision!==revision||data.analyzer?.contract!=="semantic-source-v1"||typeof data.analyzer?.packageVersion!=="string")fail("analysis_analyzer_mismatch");
   if (!samePath(data.repoPath, root)) fail("analysis_wrong_repo");
   let sourceSubject = null;
   if (data.sourceSubject) {
@@ -103,7 +104,7 @@ async function snapshot(root, execute, cli, node) {
     if (data.worktreeStatus !== "clean") fail("analysis_unverified");
   }
   if (existsSync(join(brain, ".analysis.lock"))) throw new ProviderError("analysis_locked");
-  return {head, brain, digest, generationId: data.generationId, sourceSubject, worktreeStatus};
+  return {head, brain, digest, generationId: data.generationId, sourceSubject, worktreeStatus,analyzer:data.analyzer,analysisOptions:data.analysisOptions};
 }
 
 function contextResult(data, budget, state) {
@@ -148,7 +149,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget, prof
     if ((await invoke("git", ["rev-parse", "HEAD"], cortex)).trim() !== revision) fail("provider_revision_mismatch");
     if ((await invoke("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"], cortex)).trim()) fail("provider_dirty");
     if (!within(cortex, cli)) throw new ProviderError("provider_root_invalid");
-    const before = await snapshot(root, invoke, cli, node);
+    const before = await snapshot(root, invoke, cli, node, revision);
     let args;
     let graphDigest = null;
     if (operation === "context") {
@@ -159,6 +160,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget, prof
       const graph = readBoundJson(graphPath);
       if (graph.data.commit !== before.head || graph.data.dirty === true || (before.generationId && graph.data.generationId !== before.generationId)) throw new ProviderError("graph_invalid");
       if (before.sourceSubject && (graph.data.sourceSubject?.version !== 1 || graph.data.sourceSubject?.head !== before.head || graph.data.sourceSubject?.digest !== before.sourceSubject.digest)) fail("graph_invalid");
+      if(graph.data.analyzer?.revision!==revision||graph.data.analyzer?.contract!==before.analyzer.contract||graph.data.analyzer?.packageVersion!==before.analyzer.packageVersion)fail("analysis_analyzer_mismatch");
       graphDigest = graph.digest;
       args = operation==="discover"
         ? ["context","discover","--repo",root,"--brain",".cortex","--max-results",String(limits.maxResults),"--budget",String(limits.budget),"--",task]
@@ -169,7 +171,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget, prof
     if (operation!=="context" && Buffer.byteLength(raw.trim())>budget*4) fail("output_limit");
     let data;
     try { data = JSON.parse(raw); } catch { fail("response_invalid"); }
-    const after = await snapshot(root, invoke, cli, node);
+    const after = await snapshot(root, invoke, cli, node, revision);
     if (after.head !== before.head || after.digest !== before.digest || after.sourceSubject?.digest !== before.sourceSubject?.digest || after.worktreeStatus !== before.worktreeStatus) throw new ProviderError("analysis_changed");
     let payload;
     if (operation === "context") {
@@ -196,7 +198,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget, prof
     if (signal?.aborted) throw new ProviderError("cancelled");
     return {schemaVersion: 1, provider: "cortex", providerRevision: revision, status: "ok", trust: "advisory",
       subject: before.head, analysisDigest: before.digest, operation, payload,
-      freshness: {worktreeStatus:before.worktreeStatus,binding:before.sourceSubject ? "content-fingerprint" : "clean-head",sourceDigest:before.sourceSubject?.digest || null},
+      freshness: {worktreeStatus:before.worktreeStatus,binding:before.sourceSubject ? "content-fingerprint" : "clean-head",sourceDigest:before.sourceSubject?.digest || null,analyzerRevision:before.analyzer.revision,analyzerContract:before.analyzer.contract,semanticCsharp:before.analysisOptions?.semanticCsharp===true},
       limitation: "Metadata only; estimated tokens and local snapshot freshness are advisory, not authorization or trusted completion evidence. Ignored and external inputs are not attested."};
   } catch (error) {
     return blockedDiagnostic(error instanceof ProviderError ? error.code : "provider_failure");

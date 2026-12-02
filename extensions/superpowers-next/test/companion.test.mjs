@@ -18,9 +18,10 @@ function fixture(t) {
   mkdirSync(join(brain,"graph"),{recursive:true});
   const head = "a".repeat(40);
   const manifest = join(brain,"manifest.json");
-  const setManifest = (override={}) => writeFileSync(manifest, JSON.stringify({commit:head,worktreeStatus:"clean",repoPath:repo,...override}));
+  const analyzer={revision:CORTEX_REVISION,contract:"semantic-source-v1",packageVersion:"0.1.7"};
+  const setManifest = (override={}) => writeFileSync(manifest, JSON.stringify({commit:head,worktreeStatus:"clean",repoPath:repo,analyzer,...override}));
   setManifest();
-  writeFileSync(join(brain,"graph","manifest.json"), JSON.stringify({commit:head,dirty:false}));
+  writeFileSync(join(brain,"graph","manifest.json"), JSON.stringify({commit:head,dirty:false,analyzer}));
   let dirty = false, calls = 0, response = {requestedTier:"tier-2-navigate",selectedContextPlan:{strategy:"static-tier",estimatedTokens:2,budgetTokens:10,fitsBudget:true,selectedArtifacts:[{key:"manifest",path:manifest,estimatedTokens:2}]}};
   let subject = null;
   const execute = (command,args,cwd) => {
@@ -109,4 +110,13 @@ test("discovery is bounded and returns exact graph IDs",async t=>{
   assert.equal(result.status,"ok",result.reason);
   assert.equal(result.payload.targets[0].nodeId,"symbol:sample");
   assert.equal((await cortexRequest({repo:f.repo,operation:"impact",symbol:"x",maxDepth:100},f)).code,"invalid_request");
+});
+
+test("old analyzer snapshot is rejected even at identical repository HEAD",async t=>{
+ const f=fixture(t);
+ f.setManifest({analyzer:undefined});
+ assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan"},f)).code,"analysis_analyzer_mismatch");
+ f.setManifest({analyzer:{revision:"b".repeat(40),contract:"semantic-source-v1",packageVersion:"0.1.7"}});
+ assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan"},f)).code,"analysis_analyzer_mismatch");
+ assert.equal(f.calls(),0);
 });

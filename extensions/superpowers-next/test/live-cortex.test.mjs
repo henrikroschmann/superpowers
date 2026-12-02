@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { cortexRequest } from "../provider.mjs";
+import { cortexRequest,CORTEX_REVISION } from "../provider.mjs";
 
 test("opt-in pinned Cortex CLI on a disposable Git fixture", {skip: process.env.NEXT_CORTEX_LIVE !== "1", timeout: 120000}, async t => {
   const repo = mkdtempSync(join(tmpdir(), "next-live-"));
@@ -23,11 +23,14 @@ test("opt-in pinned Cortex CLI on a disposable Git fixture", {skip: process.env.
   run(process.execPath,[cli,"analyze",repo,"--out",join(repo,".cortex"),"--no-install"]);
   const manifest=JSON.parse(readFileSync(join(repo,".cortex","manifest.json"),"utf8"));
   assert.equal(manifest.worktreeStatus,"clean");
+  assert.equal(manifest.analyzer.revision,CORTEX_REVISION);
+  assert.equal(manifest.analyzer.contract,"semantic-source-v1");
   assert.equal(manifest.artifacts.repomixFull,undefined);
   assert.equal(manifest.artifacts.repomixCompressed,undefined);
   const context=await cortexRequest({repo,operation:"context",task:"plan changes to add",budget:8192});
   assert.equal(context.status,"ok",context.reason);
   assert.ok(context.payload.estimatedTokens<=8192);
+  assert.equal(context.freshness.analyzerRevision,CORTEX_REVISION);
   assert.ok(manifest.artifacts.manifest.estimatedTokens>0);
   assert.equal(manifest.artifacts.manifest.sizeBytes,Buffer.byteLength(readFileSync(join(repo,".cortex","manifest.json"))));
   const discovery=await cortexRequest({repo,operation:"discover",task:"sum"});
