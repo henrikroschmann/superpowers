@@ -1,0 +1,3 @@
+# Optional integrations
+
+Cortex is pinned as a Git submodule at the commit recorded in the supplied Cortex07 archive (package version 0.1.6). Its upstream repository is private; authorized users can initialize it with `git submodule update --init integrations/cortex`. Public users can use Superpowers without it. No automatic checkout, installation or activation is performed. The submodule preserves independent ownership and avoids copying generated packages and history into this public repository. See docs/superpowers-next/m03 for proposed contracts. Owner authorized source publication, but this commit links the existing private repository rather than publishing its contents. Runtime integration and dependency/security tests remain pending.

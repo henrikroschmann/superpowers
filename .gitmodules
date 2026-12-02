@@ -1,0 +1,3 @@
+[submodule "integrations/cortex"]
+	path = integrations/cortex
+	url = https://github.com/henrikroschmann/Cortex.git
