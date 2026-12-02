@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { samePath } from "./paths.mjs";
 import { blockedDiagnostic, ProviderError } from "./diagnostics.mjs";
 
-export const CORTEX_REVISION = "b54336a1d2c9e6d869fc17efe58fe6b983ee5685";
+export const CORTEX_REVISION = "3bd9d9e16bbb841748aab77eff5240839501ff15";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -65,12 +65,12 @@ function readBoundJson(path) {
   return {data: JSON.parse(raw), digest: hash(raw)};
 }
 
-async function snapshot(root, execute) {
+async function snapshot(root, execute, cli, node) {
   const head = (await execute("git", ["rev-parse", "HEAD"], root)).trim();
   if (!/^[a-f0-9]{40,64}$/.test(head)) throw new ProviderError("repo_root_invalid");
   if (!samePath((await execute("git", ["rev-parse", "--show-toplevel"], root)).trim(), root)) throw new ProviderError("repo_root_invalid");
   const dirty = await execute("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).cortex"], root);
-  if (dirty.trim()) throw new ProviderError("repo_dirty");
+  const worktreeStatus = dirty.trim() ? "dirty" : "clean";
   const brain = pathOrFail(join(root, ".cortex"), "analysis_missing");
   if (!within(root, brain)) throw new ProviderError("analysis_invalid");
   if (existsSync(join(brain, ".analysis.lock"))) throw new ProviderError("analysis_locked");
@@ -81,10 +81,28 @@ async function snapshot(root, execute) {
   const {data, digest} = metadata;
   if (!isObject(data)) fail("analysis_invalid");
   if (data.commit !== head) fail("analysis_stale");
-  if (data.worktreeStatus !== "clean") fail("analysis_unverified");
   if (!samePath(data.repoPath, root)) fail("analysis_wrong_repo");
+  let sourceSubject = null;
+  if (data.sourceSubject) {
+    if (!isObject(data.sourceSubject) || data.sourceSubject.version !== 1 ||
+        data.sourceSubject.status !== "bound" || data.sourceSubject.head !== head ||
+        !/^[a-f0-9]{64}$/.test(data.sourceSubject.digest)) fail("analysis_invalid");
+    let current;
+    try {
+      current = JSON.parse(await execute(node, [cli, "worktree-subject", "--repo", root], root, 30000));
+    } catch (error) {
+      if (error instanceof ProviderError) throw error;
+      fail("response_invalid");
+    }
+    if (current?.status !== "bound" || current.version !== 1) fail("analysis_unverified");
+    if (current.head !== head || current.digest !== data.sourceSubject.digest) fail("analysis_stale");
+    sourceSubject = {version:1,head,digest:current.digest};
+  } else {
+    if (worktreeStatus === "dirty") fail("repo_dirty");
+    if (data.worktreeStatus !== "clean") fail("analysis_unverified");
+  }
   if (existsSync(join(brain, ".analysis.lock"))) throw new ProviderError("analysis_locked");
-  return {head, brain, digest, generationId: data.generationId};
+  return {head, brain, digest, generationId: data.generationId, sourceSubject, worktreeStatus};
 }
 
 function contextResult(data, budget, state) {
@@ -123,7 +141,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
     if ((await invoke("git", ["rev-parse", "HEAD"], cortex)).trim() !== revision) fail("provider_revision_mismatch");
     if ((await invoke("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"], cortex)).trim()) fail("provider_dirty");
     if (!within(cortex, cli)) throw new ProviderError("provider_root_invalid");
-    const before = await snapshot(root, invoke);
+    const before = await snapshot(root, invoke, cli, node);
     let args;
     let graphDigest = null;
     if (operation === "context") {
@@ -133,6 +151,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
       if (!within(before.brain, graphPath)) throw new ProviderError("graph_invalid");
       const graph = readBoundJson(graphPath);
       if (graph.data.commit !== before.head || graph.data.dirty === true || (before.generationId && graph.data.generationId !== before.generationId)) throw new ProviderError("graph_invalid");
+      if (before.sourceSubject && (graph.data.sourceSubject?.version !== 1 || graph.data.sourceSubject?.head !== before.head || graph.data.sourceSubject?.digest !== before.sourceSubject.digest)) fail("graph_invalid");
       graphDigest = graph.digest;
       args = ["trace-impact", "--graph", join(before.brain, "graph"), "--strict", "--direction", "both", "--", symbol];
     }
@@ -140,8 +159,8 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
     if (Buffer.byteLength(raw) > MAX_BYTES) throw Error("provider response exceeds limit");
     let data;
     try { data = JSON.parse(raw); } catch { fail("response_invalid"); }
-    const after = await snapshot(root, invoke);
-    if (after.head !== before.head || after.digest !== before.digest) throw new ProviderError("analysis_changed");
+    const after = await snapshot(root, invoke, cli, node);
+    if (after.head !== before.head || after.digest !== before.digest || after.sourceSubject?.digest !== before.sourceSubject?.digest || after.worktreeStatus !== before.worktreeStatus) throw new ProviderError("analysis_changed");
     let payload;
     if (operation === "context") {
       payload = contextResult(data, budget, before);
@@ -156,7 +175,8 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
     if (signal?.aborted) throw new ProviderError("cancelled");
     return {schemaVersion: 1, provider: "cortex", providerRevision: revision, status: "ok", trust: "advisory",
       subject: before.head, analysisDigest: before.digest, operation, payload,
-      limitation: "Metadata only; estimated budget and HEAD freshness are not authorization, source attestation or completion evidence."};
+      freshness: {worktreeStatus:before.worktreeStatus,binding:before.sourceSubject ? "content-fingerprint" : "clean-head",sourceDigest:before.sourceSubject?.digest || null},
+      limitation: "Metadata only; estimated tokens and local snapshot freshness are advisory, not authorization or trusted completion evidence. Ignored and external inputs are not attested."};
   } catch (error) {
     return blockedDiagnostic(error instanceof ProviderError ? error.code : "provider_failure");
   }

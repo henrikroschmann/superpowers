@@ -22,7 +22,9 @@ function fixture(t) {
   setManifest();
   writeFileSync(join(brain,"graph","manifest.json"), JSON.stringify({commit:head,dirty:false}));
   let dirty = false, calls = 0, response = {requestedTier:"tier-2-navigate",selectedContextPlan:{strategy:"static-tier",estimatedTokens:2,budgetTokens:10,fitsBudget:true,selectedArtifacts:[{key:"manifest",path:manifest,estimatedTokens:2}]}};
+  let subject = null;
   const execute = (command,args,cwd) => {
+    if(args.includes("worktree-subject"))return JSON.stringify(subject);
     if (command === "git") {
       if (args.includes("--show-toplevel")) return cwd;
       if (args.includes("HEAD")) return cwd === providerRoot ? CORTEX_REVISION : head;
@@ -33,7 +35,7 @@ function fixture(t) {
     assert.equal(args.includes("--"),true);
     return JSON.stringify(response);
   };
-  return {repo,providerRoot,execute,setManifest,setDirty:()=>dirty=true,setResponse:r=>response=r,calls:()=>calls};
+  return {repo,providerRoot,execute,setManifest,setDirty:()=>dirty=true,setSubject:s=>subject=s,setResponse:r=>response=r,calls:()=>calls};
 }
 test("read-only context maps real CLI response shape to bounded metadata",async t=>{
   const f=fixture(t);
@@ -83,4 +85,19 @@ test("stocktake reports duplicate names without changing skills",async t=>{
   const result=stocktake(roots);
   assert.equal(result.inventory.length,2);
   assert.equal(result.findings[0].kind,"duplicate-name");
+});
+
+test("dirty worktree may use only an exact bound source fingerprint",async t=>{
+  const f=fixture(t);
+  const subject={version:1,status:"bound",head:"a".repeat(40),digest:"c".repeat(64),files:1,bytes:5};
+  f.setDirty();f.setManifest({worktreeStatus:"dirty",sourceSubject:subject});f.setSubject(subject);
+  const result=await cortexRequest({repo:f.repo,operation:"context",task:"plan",budget:10},f);
+  assert.equal(result.status,"ok",result.reason);
+  assert.equal(result.freshness.binding,"content-fingerprint");
+  assert.equal(result.freshness.worktreeStatus,"dirty");
+  f.setSubject({...subject,digest:"d".repeat(64)});
+  const stale=await cortexRequest({repo:f.repo,operation:"context",task:"plan",budget:10},f);
+  assert.equal(stale.code,"analysis_stale");
+  f.setSubject({version:1,status:"unbound"});
+  assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan",budget:10},f)).code,"analysis_unverified");
 });
