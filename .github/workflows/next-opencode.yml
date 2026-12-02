@@ -35,7 +35,7 @@ jobs:
         if: runner.os == 'Linux'
         run: bash tests/opencode/run-tests.sh
       - name: Native adapter and companion contract tests
-        run: node --test extensions/superpowers-next/test/companion.test.mjs extensions/superpowers-next/test/opencode-v2.test.mjs
+        run: node --test extensions/superpowers-next/test/companion.test.mjs extensions/superpowers-next/test/opencode-v2.test.mjs extensions/superpowers-next/test/paths.test.mjs
       - name: Install pinned Cortex dependencies for synthetic fixture
         run: npm ci --prefix integrations/cortex
       - name: Real pinned Cortex CLI integration

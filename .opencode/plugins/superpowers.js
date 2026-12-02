@@ -347,7 +347,7 @@ async function setup(ctx) {
   // Dynamic import keeps old standalone/symlink installations and vanilla tests intact.
   let next = null;
   let nextHint = "";
-  if (process.env.SUPERPOWERS_NEXT_REPO && process.env.SUPERPOWERS_NEXT_NODE) {
+  if (process.env.SUPERPOWERS_NEXT_DEBUG === "1" || (process.env.SUPERPOWERS_NEXT_REPO && process.env.SUPERPOWERS_NEXT_NODE)) {
     try {
       const extension = await import("../../extensions/superpowers-next/opencode-v2.mjs");
       next = await extension.setupNextV2(ctx);

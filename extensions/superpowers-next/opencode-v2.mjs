@@ -1,5 +1,5 @@
-import { realpathSync, statSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { statSync, readFileSync } from "node:fs";
+import { canonicalPath as canonical, samePath } from "./paths.mjs";
 import { fileURLToPath } from "node:url";
 import { cortexRequest } from "./provider.mjs";
 import { createInstinctCandidate } from "./learning.mjs";
@@ -10,10 +10,6 @@ const disabled = { enabled: false, async eligible() { return false; }, dispose()
 const profiles = ["local-32k","local-96k","local-175k","cloud-200k"];
 const isObject = value => value && typeof value === "object" && !Array.isArray(value);
 const bounded = (value, n) => typeof value === "string" && value.trim().length > 0 && value.length <= n;
-const canonical = value => {
-  if (typeof value !== "string" || !isAbsolute(value)) return null;
-  try { return realpathSync(value); } catch { return null; }
-};
 const result = value => {
   const content = JSON.stringify(value);
   return {content: Buffer.byteLength(content) <= MAX_RESULT_BYTES ? content :
@@ -29,16 +25,21 @@ export const NEXT_HINT = "\n\n**Optional project intelligence:** For nontrivial 
 // analysis metadata. A repository config or a model tool argument cannot opt in.
 // Never load source or run a command during plugin initialization.
 export async function setupNextV2(ctx, {
-  env = process.env, request = cortexRequest, warn = () => console.error("[superpowers-next] optional registration unavailable; base Superpowers remains active")
+  env = process.env, request = cortexRequest, warn = () => console.error("[superpowers-next] optional registration unavailable; base Superpowers remains active"), debug = code => { if(env.SUPERPOWERS_NEXT_DEBUG==="1") console.error("[superpowers-next] "+code); }
 } = {}) {
   const repo = canonical(env.SUPERPOWERS_NEXT_REPO);
   const node = canonical(env.SUPERPOWERS_NEXT_NODE);
-  if (!repo || !node || canonical(ctx?.location?.directory) !== repo ||
-      typeof ctx?.session?.get !== "function" || typeof ctx?.permission?.assert !== "function" ||
-      typeof ctx?.tool?.transform !== "function" || typeof ctx?.skill?.transform !== "function") return disabled;
+  const disable = code => { debug(code); return {...disabled, reason:code}; };
+  if (!env.SUPERPOWERS_NEXT_REPO) return disable("missing_repo_environment");
+  if (!env.SUPERPOWERS_NEXT_NODE) return disable("missing_node_environment");
+  if (!repo) return disable("invalid_repo_path");
+  if (!node) return disable("invalid_node_path");
+  if (!samePath(ctx?.location?.directory,repo)) return disable("host_location_mismatch");
+  if (typeof ctx?.session?.get !== "function" || typeof ctx?.permission?.assert !== "function" ||
+      typeof ctx?.tool?.transform !== "function" || typeof ctx?.skill?.transform !== "function") return disable("host_api_incompatible");
   try {
-    if (!statSync(repo).isDirectory() || !statSync(node).isFile()) return disabled;
-  } catch { return disabled; }
+    if (!statSync(repo).isDirectory() || !statSync(node).isFile()) return disable("invalid_path_type");
+  } catch { return disable("path_stat_failed"); }
   const workspace = ctx.location.workspaceID ?? null;
   let disposed = false, busy = false;
   const controller = new AbortController();
@@ -48,10 +49,10 @@ export async function setupNextV2(ctx, {
     try {
       const session = await ctx.session.get({sessionID});
       return !disposed && session?.id === sessionID &&
-        canonical(session.location?.directory) === repo &&
+        samePath(session.location?.directory,repo) &&
         (session.location?.workspaceID ?? null) === workspace &&
-        canonical(env.SUPERPOWERS_NEXT_REPO) === repo &&
-        canonical(env.SUPERPOWERS_NEXT_NODE) === node;
+        samePath(env.SUPERPOWERS_NEXT_REPO,repo) &&
+        samePath(env.SUPERPOWERS_NEXT_NODE,node);
     } catch { return false; }
   };
   const dispose = async () => {
@@ -121,10 +122,11 @@ export async function setupNextV2(ctx, {
           path:skillPath,content});
       } catch { warn(); }
     }));
+    debug("registration_configured");
     return {enabled:true,eligible,dispose};
   } catch {
     await dispose();
     warn();
-    return disabled;
+    return disable("registration_failed");
   }
 }

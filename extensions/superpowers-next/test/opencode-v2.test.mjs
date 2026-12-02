@@ -128,3 +128,11 @@ test("actual plugin entrypoint retains V1 and injects one optional hint for V2 c
   assert.ok(e.messages[0].content[0].text.includes("You have superpowers."));
   assert.ok(!e.messages[0].content[0].text.includes(NEXT_HINT));
 });
+
+
+test("activation diagnostics distinguish configuration from incompatible hosts",async t=>{
+  const f=fixture(t), codes=[];
+  const cases=[[f.ctx,{},"missing_repo_environment"],[f.ctx,{SUPERPOWERS_NEXT_REPO:f.repo},"missing_node_environment"],[f.ctx,{...f.env,SUPERPOWERS_NEXT_REPO:f.other},"host_location_mismatch"],[{...f.ctx,permission:{}},f.env,"host_api_incompatible"]];
+  for(const [ctx,env,expected] of cases){const result=await setupNextV2(ctx,{env,debug:code=>codes.push(code)});assert.equal(result.enabled,false);assert.equal(result.reason,expected);assert.equal(codes.at(-1),expected);}
+  const next=await setupNextV2(f.ctx,{env:f.env,debug:code=>codes.push(code)});t.after(()=>next.dispose());assert.equal(codes.at(-1),"registration_configured");assert.equal(f.calls(),0);
+});

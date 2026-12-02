@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { samePath } from "./paths.mjs";
 
 export const CORTEX_REVISION = "b54336a1d2c9e6d869fc17efe58fe6b983ee5685";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
@@ -65,17 +66,17 @@ function readBoundJson(path) {
 async function snapshot(root, execute) {
   const head = (await execute("git", ["rev-parse", "HEAD"], root)).trim();
   if (!/^[a-f0-9]{40,64}$/.test(head)) throw Error("invalid repository HEAD");
-  if (realpathSync((await execute("git", ["rev-parse", "--show-toplevel"], root)).trim()) !== root) throw Error("use repository root");
+  if (!samePath((await execute("git", ["rev-parse", "--show-toplevel"], root)).trim(), root)) throw Error("use repository root");
   const dirty = await execute("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).cortex"], root);
   if (dirty.trim()) throw Error("repository worktree is dirty");
-  const brain = realpathSync(join(root, ".cortex"));
+  const brain = realpathSync.native(join(root, ".cortex"));
   if (!within(root, brain)) throw Error("analysis directory outside repository");
   if (existsSync(join(brain, ".analysis.lock"))) throw Error("analysis publication in progress");
-  const manifestPath = realpathSync(join(brain, "manifest.json"));
+  const manifestPath = realpathSync.native(join(brain, "manifest.json"));
   if (!within(brain, manifestPath)) throw Error("manifest outside analysis directory");
   const {data, digest} = readBoundJson(manifestPath);
   if (data.commit !== head || data.worktreeStatus !== "clean" || typeof data.repoPath !== "string" ||
-      realpathSync(data.repoPath) !== root) throw Error("analysis is stale, unverified or belongs to another repository");
+      !samePath(data.repoPath, root)) throw Error("analysis is stale, unverified or belongs to another repository");
   if (existsSync(join(brain, ".analysis.lock"))) throw Error("analysis publication in progress");
   return {head, brain, digest, generationId: data.generationId};
 }
@@ -89,7 +90,7 @@ function contextResult(data, budget, state) {
   const artifacts = plan.selectedArtifacts.map(item => {
     if (!isObject(item) || typeof item.key !== "string" || typeof item.path !== "string" ||
         !Number.isSafeInteger(item.estimatedTokens) || item.estimatedTokens < 0) throw Error("invalid artifact metadata");
-    const path = realpathSync(item.path);
+    const path = realpathSync.native(item.path);
     if (!within(state.brain, path) || !statSync(path).isFile()) throw Error("artifact outside analysis directory or not a file");
     return {key: item.key, path: relative(state.brain, path).split(sep).join("/"), estimatedTokens: item.estimatedTokens};
   });
@@ -109,12 +110,12 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
     if (operation === "context" && (typeof task !== "string" || !task.trim() || task.length > 4000 ||
       !Number.isSafeInteger(budget) || budget < 1 || budget > 200000 || !["local-32k", "local-96k", "local-175k", "cloud-200k"].includes(profile))) throw Error("invalid context request");
     if (operation === "impact" && (typeof symbol !== "string" || !symbol.trim() || symbol.length > 500)) throw Error("invalid impact request");
-    const root = realpathSync(resolve(repo));
-    const cortex = realpathSync(providerRoot);
-    if (realpathSync((await invoke("git", ["rev-parse", "--show-toplevel"], cortex)).trim()) !== cortex ||
+    const root = realpathSync.native(resolve(repo));
+    const cortex = realpathSync.native(providerRoot);
+    if (!samePath((await invoke("git", ["rev-parse", "--show-toplevel"], cortex)).trim(), cortex) ||
       (await invoke("git", ["rev-parse", "HEAD"], cortex)).trim() !== revision ||
       (await invoke("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"], cortex)).trim()) throw Error("Cortex checkout does not match the clean pinned revision");
-    const cli = realpathSync(join(cortex, "cli", "index.js"));
+    const cli = realpathSync.native(join(cortex, "cli", "index.js"));
     if (!within(cortex, cli)) throw Error("provider CLI outside checkout");
     const before = await snapshot(root, invoke);
     let args;
@@ -122,7 +123,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
     if (operation === "context") {
       args = ["context", "select", "--repo", root, "--brain", ".cortex", "--profile", profile, "--budget", String(budget), "--", task];
     } else {
-      const graphPath = realpathSync(join(before.brain, "graph", "manifest.json"));
+      const graphPath = realpathSync.native(join(before.brain, "graph", "manifest.json"));
       if (!within(before.brain, graphPath)) throw Error("graph manifest outside analysis directory");
       const graph = readBoundJson(graphPath);
       if (graph.data.commit !== before.head || graph.data.dirty === true || (before.generationId && graph.data.generationId !== before.generationId)) throw Error("graph is stale or dirty");
