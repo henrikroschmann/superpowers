@@ -22,7 +22,7 @@ const within = (root, path) => {
 // This is not a process-tree sandbox: transitive children are not attested.
 export function runLocal(command, args, cwd, timeout = 10000, signal) {
   return new Promise((resolvePromise, reject) => {
-    if (signal?.aborted) { reject(ProviderError("cancelled")); return; }
+    if (signal?.aborted) { reject(new ProviderError("cancelled")); return; }
     const allowed = /^(PATH|HOME|USERPROFILE|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|TEMP|TMP|TMPDIR|LANG|LC_ALL)$/i;
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.test(key)));
     const child = spawn(command, args, {cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide:true, shell:false});
@@ -48,10 +48,10 @@ export function runLocal(command, args, cwd, timeout = 10000, signal) {
       size += chunk.length;
       if (size > MAX_BYTES) stop("output_limit");
     });
-    child.once("error", () => { failure ||= ProviderError("command_start_failed"); });
+    child.once("error", () => { failure ||= new ProviderError("command_start_failed"); });
     child.once("close", code => {
       cleanup();
-      if (failure || code !== 0) reject(failure || ProviderError("command_failed"));
+      if (failure || code !== 0) reject(failure || new ProviderError("command_failed"));
       else resolvePromise(Buffer.concat(chunks).toString("utf8"));
     });
     if (signal?.aborted) abort();
@@ -59,23 +59,23 @@ export function runLocal(command, args, cwd, timeout = 10000, signal) {
 }
 
 function readBoundJson(path) {
-  if (!statSync(path).isFile() || statSync(path).size > MAX_BYTES) throw ProviderError("analysis_invalid");
+  if (!statSync(path).isFile() || statSync(path).size > MAX_BYTES) throw new ProviderError("analysis_invalid");
   const raw = readFileSync(path);
-  if (raw.length > MAX_BYTES) throw ProviderError("analysis_invalid");
+  if (raw.length > MAX_BYTES) throw new ProviderError("analysis_invalid");
   return {data: JSON.parse(raw), digest: hash(raw)};
 }
 
 async function snapshot(root, execute) {
   const head = (await execute("git", ["rev-parse", "HEAD"], root)).trim();
-  if (!/^[a-f0-9]{40,64}$/.test(head)) throw ProviderError("repo_root_invalid");
-  if (!samePath((await execute("git", ["rev-parse", "--show-toplevel"], root)).trim(), root)) throw ProviderError("repo_root_invalid");
+  if (!/^[a-f0-9]{40,64}$/.test(head)) throw new ProviderError("repo_root_invalid");
+  if (!samePath((await execute("git", ["rev-parse", "--show-toplevel"], root)).trim(), root)) throw new ProviderError("repo_root_invalid");
   const dirty = await execute("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).cortex"], root);
-  if (dirty.trim()) throw ProviderError("repo_dirty");
+  if (dirty.trim()) throw new ProviderError("repo_dirty");
   const brain = pathOrFail(join(root, ".cortex"), "analysis_missing");
-  if (!within(root, brain)) throw ProviderError("analysis_invalid");
-  if (existsSync(join(brain, ".analysis.lock"))) throw ProviderError("analysis_locked");
+  if (!within(root, brain)) throw new ProviderError("analysis_invalid");
+  if (existsSync(join(brain, ".analysis.lock"))) throw new ProviderError("analysis_locked");
   const manifestPath = pathOrFail(join(brain, "manifest.json"), "analysis_missing");
-  if (!within(brain, manifestPath)) throw ProviderError("analysis_invalid");
+  if (!within(brain, manifestPath)) throw new ProviderError("analysis_invalid");
   let metadata;
   try { metadata = readBoundJson(manifestPath); } catch { fail("analysis_invalid"); }
   const {data, digest} = metadata;
@@ -83,7 +83,7 @@ async function snapshot(root, execute) {
   if (data.commit !== head) fail("analysis_stale");
   if (data.worktreeStatus !== "clean") fail("analysis_unverified");
   if (!samePath(data.repoPath, root)) fail("analysis_wrong_repo");
-  if (existsSync(join(brain, ".analysis.lock"))) throw ProviderError("analysis_locked");
+  if (existsSync(join(brain, ".analysis.lock"))) throw new ProviderError("analysis_locked");
   return {head, brain, digest, generationId: data.generationId};
 }
 
@@ -92,16 +92,16 @@ function contextResult(data, budget, state) {
   if (!isObject(plan) || !Array.isArray(plan.selectedArtifacts) || plan.selectedArtifacts.length === 0 ||
       !Number.isSafeInteger(plan.estimatedTokens) || plan.estimatedTokens < 0 ||
       !Number.isSafeInteger(plan.budgetTokens) || plan.budgetTokens <= 0 ||
-      plan.estimatedTokens > Math.min(budget, plan.budgetTokens) || plan.fitsBudget !== true) throw ProviderError("context_budget");
+      plan.estimatedTokens > Math.min(budget, plan.budgetTokens) || plan.fitsBudget !== true) throw new ProviderError("context_budget");
   const artifacts = plan.selectedArtifacts.map(item => {
     if (!isObject(item) || typeof item.key !== "string" || typeof item.path !== "string" ||
-        !Number.isSafeInteger(item.estimatedTokens) || item.estimatedTokens < 0) throw ProviderError("response_invalid");
+        !Number.isSafeInteger(item.estimatedTokens) || item.estimatedTokens < 0) throw new ProviderError("response_invalid");
     const path = realpathSync.native(item.path);
-    if (!within(state.brain, path) || !statSync(path).isFile()) throw ProviderError("response_invalid");
+    if (!within(state.brain, path) || !statSync(path).isFile()) throw new ProviderError("response_invalid");
     return {key: item.key, path: relative(state.brain, path).split(sep).join("/"), estimatedTokens: item.estimatedTokens};
   });
   const total = artifacts.reduce((n, item) => n + item.estimatedTokens, 0);
-  if (total !== plan.estimatedTokens || total > budget) throw ProviderError("response_invalid");
+  if (total !== plan.estimatedTokens || total > budget) throw new ProviderError("response_invalid");
   return {requestedTier: data.requestedTier, strategy: plan.strategy, estimatedTokens: total, artifacts,
     warnings: Array.isArray(plan.warnings) ? plan.warnings : []};
 }
@@ -110,19 +110,19 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
   {execute, providerRoot = DEFAULT_PROVIDER, revision = CORTEX_REVISION, node = process.execPath, signal} = {}) {
   const invoke = (command, args, cwd, timeout) => (execute || runLocal)(command, args, cwd, timeout, signal);
   try {
-    if (signal?.aborted) throw ProviderError("cancelled");
-    if (!["context", "impact"].includes(operation)) throw ProviderError("invalid_request");
-    if (typeof repo !== "string" || !repo.trim()) throw ProviderError("invalid_request");
+    if (signal?.aborted) throw new ProviderError("cancelled");
+    if (!["context", "impact"].includes(operation)) throw new ProviderError("invalid_request");
+    if (typeof repo !== "string" || !repo.trim()) throw new ProviderError("invalid_request");
     if (operation === "context" && (typeof task !== "string" || !task.trim() || task.length > 4000 ||
-      !Number.isSafeInteger(budget) || budget < 1 || budget > 200000 || !["local-32k", "local-96k", "local-175k", "cloud-200k"].includes(profile))) throw ProviderError("invalid_request");
-    if (operation === "impact" && (typeof symbol !== "string" || !symbol.trim() || symbol.length > 500)) throw ProviderError("invalid_request");
+      !Number.isSafeInteger(budget) || budget < 1 || budget > 200000 || !["local-32k", "local-96k", "local-175k", "cloud-200k"].includes(profile))) throw new ProviderError("invalid_request");
+    if (operation === "impact" && (typeof symbol !== "string" || !symbol.trim() || symbol.length > 500)) throw new ProviderError("invalid_request");
     const root = pathOrFail(resolve(repo), "repo_missing");
     const cortex = pathOrFail(providerRoot, "provider_missing");
     const cli = pathOrFail(join(cortex, "cli", "index.js"), "provider_missing");
     if (!samePath((await invoke("git", ["rev-parse", "--show-toplevel"], cortex)).trim(), cortex)) fail("provider_root_invalid");
     if ((await invoke("git", ["rev-parse", "HEAD"], cortex)).trim() !== revision) fail("provider_revision_mismatch");
     if ((await invoke("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"], cortex)).trim()) fail("provider_dirty");
-    if (!within(cortex, cli)) throw ProviderError("provider_root_invalid");
+    if (!within(cortex, cli)) throw new ProviderError("provider_root_invalid");
     const before = await snapshot(root, invoke);
     let args;
     let graphDigest = null;
@@ -130,9 +130,9 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
       args = ["context", "select", "--repo", root, "--brain", ".cortex", "--profile", profile, "--budget", String(budget), "--", task];
     } else {
       const graphPath = realpathSync.native(join(before.brain, "graph", "manifest.json"));
-      if (!within(before.brain, graphPath)) throw ProviderError("graph_invalid");
+      if (!within(before.brain, graphPath)) throw new ProviderError("graph_invalid");
       const graph = readBoundJson(graphPath);
-      if (graph.data.commit !== before.head || graph.data.dirty === true || (before.generationId && graph.data.generationId !== before.generationId)) throw ProviderError("graph_invalid");
+      if (graph.data.commit !== before.head || graph.data.dirty === true || (before.generationId && graph.data.generationId !== before.generationId)) throw new ProviderError("graph_invalid");
       graphDigest = graph.digest;
       args = ["trace-impact", "--graph", join(before.brain, "graph"), "--strict", "--direction", "both", "--", symbol];
     }
@@ -141,19 +141,19 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
     let data;
     try { data = JSON.parse(raw); } catch { fail("response_invalid"); }
     const after = await snapshot(root, invoke);
-    if (after.head !== before.head || after.digest !== before.digest) throw ProviderError("analysis_changed");
+    if (after.head !== before.head || after.digest !== before.digest) throw new ProviderError("analysis_changed");
     let payload;
     if (operation === "context") {
       payload = contextResult(data, budget, before);
     } else {
       const graphAfter = readBoundJson(join(before.brain, "graph", "manifest.json"));
-      if (graphAfter.digest !== graphDigest) throw ProviderError("analysis_changed");
+      if (graphAfter.digest !== graphDigest) throw new ProviderError("analysis_changed");
       if (!isObject(data) || !Array.isArray(data.errors) || data.errors.length ||
-          !Array.isArray(data.directImpact) || !Array.isArray(data.indirectImpact) || !Array.isArray(data.warnings)) throw ProviderError("response_invalid");
+          !Array.isArray(data.directImpact) || !Array.isArray(data.indirectImpact) || !Array.isArray(data.warnings)) throw new ProviderError("response_invalid");
       payload = {directImpact: data.directImpact, indirectImpact: data.indirectImpact, warnings: data.warnings,
         confidence: data.confidence, riskLevel: data.riskLevel};
     }
-    if (signal?.aborted) throw ProviderError("cancelled");
+    if (signal?.aborted) throw new ProviderError("cancelled");
     return {schemaVersion: 1, provider: "cortex", providerRevision: revision, status: "ok", trust: "advisory",
       subject: before.head, analysisDigest: before.digest, operation, payload,
       limitation: "Metadata only; estimated budget and HEAD freshness are not authorization, source attestation or completion evidence."};
