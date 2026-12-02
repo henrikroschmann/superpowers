@@ -343,6 +343,20 @@ async function setup(ctx) {
     console.error('[superpowers] skill registration failed:', err);
   }
 
+  // Optional Next layer, disabled unless the operator opts in for one repository.
+  // Dynamic import keeps old standalone/symlink installations and vanilla tests intact.
+  let next = null;
+  let nextHint = "";
+  if (process.env.SUPERPOWERS_NEXT_REPO && process.env.SUPERPOWERS_NEXT_NODE) {
+    try {
+      const extension = await import("../../extensions/superpowers-next/opencode-v2.mjs");
+      next = await extension.setupNextV2(ctx);
+      if (next.enabled) nextHint = extension.NEXT_HINT;
+    } catch {
+      console.error("[superpowers-next] optional integration unavailable; base Superpowers remains active");
+    }
+  }
+
   // 2. Inject bootstrap into first user message via V2 session hooks.
   // OpenCode V2 dispatches three request shapes — context (normal turn),
   // compaction (auto-summary), and generate (explicit generation). The
@@ -356,7 +370,8 @@ async function setup(ctx) {
   // See issue #2391.
   const injectBootstrap = async (event) => {
     try {
-      const bootstrap = getBootstrapContent(V2_MAPPING);
+      const mapping = nextHint && await next.eligible(event.sessionID) ? V2_MAPPING + nextHint : V2_MAPPING;
+      const bootstrap = getBootstrapContent(mapping);
       if (!bootstrap || !event.messages || !event.messages.length) return;
       const firstUser = event.messages.find(m => m.role === 'user');
       if (firstUser && (!firstUser.content || !firstUser.content.length)) return;
@@ -389,6 +404,7 @@ async function setup(ctx) {
       console.error(`[superpowers] session hook registration failed (${hookName}):`, err);
     }
   }
+  if (next?.enabled) return () => next.dispose();
 }
 
 /**

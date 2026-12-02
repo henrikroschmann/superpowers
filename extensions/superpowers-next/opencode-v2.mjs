@@ -1,0 +1,130 @@
+import { realpathSync, statSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import { cortexRequest } from "./provider.mjs";
+import { createInstinctCandidate } from "./learning.mjs";
+
+const MAX_RESULT_BYTES = 48 * 1024;
+const skillPath = fileURLToPath(new URL("./skills/project-intelligence/SKILL.md", import.meta.url));
+const disabled = { enabled: false, async eligible() { return false; }, dispose() {} };
+const profiles = ["local-32k","local-96k","local-175k","cloud-200k"];
+const isObject = value => value && typeof value === "object" && !Array.isArray(value);
+const bounded = (value, n) => typeof value === "string" && value.trim().length > 0 && value.length <= n;
+const canonical = value => {
+  if (typeof value !== "string" || !isAbsolute(value)) return null;
+  try { return realpathSync(value); } catch { return null; }
+};
+const result = value => {
+  const content = JSON.stringify(value);
+  return {content: Buffer.byteLength(content) <= MAX_RESULT_BYTES ? content :
+    JSON.stringify({status:"blocked",reason:"Result exceeds native tool output budget; narrow the query or use ordinary source inspection."})};
+};
+const unavailable = reason => result({status:"blocked",reason});
+const objectSchema = (properties, required) => ({type:"object",properties,required,additionalProperties:false});
+const str = maxLength => ({type:"string",minLength:1,maxLength});
+
+export const NEXT_HINT = "\n\n**Optional project intelligence:** For nontrivial changes or debugging across modules, use the next-project-intelligence skill when it is available. The next_context and next_impact tools provide advisory repository metadata only. If unavailable, stale, denied or incomplete, continue with ordinary Superpowers investigation; do not retry permissions, auto-install, or bypass verification. Keep learning candidates local to the current session unless the human explicitly requests durable storage.";
+
+// Only an operator's launch environment can authorize a whole repository's
+// analysis metadata. A repository config or a model tool argument cannot opt in.
+// Never load source or run a command during plugin initialization.
+export async function setupNextV2(ctx, {
+  env = process.env, request = cortexRequest, warn = () => console.error("[superpowers-next] optional registration unavailable; base Superpowers remains active")
+} = {}) {
+  const repo = canonical(env.SUPERPOWERS_NEXT_REPO);
+  const node = canonical(env.SUPERPOWERS_NEXT_NODE);
+  if (!repo || !node || canonical(ctx?.location?.directory) !== repo ||
+      typeof ctx?.session?.get !== "function" || typeof ctx?.permission?.assert !== "function" ||
+      typeof ctx?.tool?.transform !== "function" || typeof ctx?.skill?.transform !== "function") return disabled;
+  try {
+    if (!statSync(repo).isDirectory() || !statSync(node).isFile()) return disabled;
+  } catch { return disabled; }
+  const workspace = ctx.location.workspaceID ?? null;
+  let disposed = false, busy = false;
+  const controller = new AbortController();
+  const registrations = [];
+  const eligible = async sessionID => {
+    if (disposed || !bounded(sessionID, 300)) return false;
+    try {
+      const session = await ctx.session.get({sessionID});
+      return !disposed && session?.id === sessionID &&
+        canonical(session.location?.directory) === repo &&
+        (session.location?.workspaceID ?? null) === workspace &&
+        canonical(env.SUPERPOWERS_NEXT_REPO) === repo &&
+        canonical(env.SUPERPOWERS_NEXT_NODE) === node;
+    } catch { return false; }
+  };
+  const dispose = async () => {
+    if (disposed) return;
+    disposed = true;
+    controller.abort();
+    for (const registration of registrations.reverse()) {
+      try { await registration?.dispose?.(); } catch {}
+    }
+  };
+
+  const execute = operation => async (input, call) => {
+    // Require real tool context and cooperative cancellation, not caller-provided repo paths.
+    if (!call?.signal || typeof call.signal.addEventListener !== "function" || call.signal.aborted ||
+        !bounded(call.messageID,300) || !bounded(call.id,300) || !(await eligible(call.sessionID))) return unavailable("Cortex is not enabled for this session or the call was cancelled");
+    if (!isObject(input)) return unavailable("Invalid tool input");
+    if (operation === "context" && (!bounded(input.task,4000) ||
+        Object.keys(input).some(k => !["task","budget","profile"].includes(k)) ||
+        (input.budget !== undefined && (!Number.isSafeInteger(input.budget) || input.budget < 1 || input.budget > 200000)) ||
+        (input.profile !== undefined && !profiles.includes(input.profile)))) return unavailable("Invalid context request");
+    if (operation === "impact" && (!bounded(input.symbol,500) || Object.keys(input).some(k => k !== "symbol"))) return unavailable("Invalid impact request");
+    if (operation === "candidate" && Object.keys(input).some(k => !["trigger","action","evidence"].includes(k))) return unavailable("Invalid learning candidate request");
+
+    // Host permission rejection must propagate. This is explicit whole-repo
+    // metadata permission, NOT an assertion that individual file ACLs were checked.
+    await ctx.permission.assert({sessionID:call.sessionID,agent:call.agent,
+      source:{type:"tool",messageID:call.messageID,id:call.id},
+      action:operation === "candidate" ? "next_learning_candidate" : "next_cortex_read",
+      resources:[repo], metadata:{scope:"whole-repository metadata; may include internal names and relationships; no artifact content or mutation"}});
+    if (call.signal.aborted || !(await eligible(call.sessionID))) return unavailable("Session changed or call cancelled");
+    if (operation === "candidate") {
+      try { return result(createInstinctCandidate({...input,project:repo})); }
+      catch { return unavailable("Candidate requires a bounded trigger, action and evidence references"); }
+    }
+    if (busy) return unavailable("Cortex already has a request in flight for this plugin instance");
+    busy = true;
+    const signal = AbortSignal.any([controller.signal,call.signal,AbortSignal.timeout(60000)]);
+    try {
+      const value = await request({repo,operation,task:input.task,symbol:input.symbol,budget:input.budget,profile:input.profile},{node,signal});
+      if (signal.aborted || !(await eligible(call.sessionID))) return unavailable("Session changed or call cancelled");
+      // Do not leak absolute installation paths or raw exceptions via blocked native results.
+      return value.status === "ok" ? result(value) : unavailable("Provider unavailable, stale, dirty, cancelled or invalid; inspect locally with the companion CLI or fall back to source inspection");
+    } catch { return unavailable("Provider request failed; use ordinary source inspection"); }
+    finally { busy = false; }
+  };
+  const tools = [
+    {name:"next_context",description:"Select bounded advisory context metadata for the approved repository. Use for nontrivial planning or debugging. Requires existing fresh Cortex analysis and explicit repository permission.",input:objectSchema({task:str(4000),budget:{type:"integer",minimum:1,maximum:200000},profile:{type:"string",enum:profiles}},["task"]),execute:execute("context")},
+    {name:"next_impact",description:"Trace advisory dependency impact from an exact known graph symbol ID in the approved repository. An empty trace is not proof of no dependencies.",input:objectSchema({symbol:str(500)},["symbol"]),execute:execute("impact")},
+    {name:"next_learning_candidate",description:"Construct an advisory project-scoped observation from curated evidence and counterevidence. Does not read transcripts, write memory, approve or promote anything.",input:objectSchema({trigger:str(500),action:str(1000),evidence:{type:"array",minItems:1,maxItems:50,items:objectSchema({ref:str(500),subject:str(200),direction:{type:"string",enum:["supports","contradicts"]},observation:str(1000)},["ref","subject","direction","observation"])}},["trigger","action","evidence"]),execute:execute("candidate")}
+  ].map(tool => ({...tool,options:{codemode:false}}));
+  try {
+    const content = readFileSync(skillPath,"utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,"");
+    registrations.push(await ctx.tool.transform(editor => {
+      // Transform callbacks are replayable. Never replace another plugin's tools.
+      for (const tool of tools) {
+        try {
+          if (editor.get?.(tool.name)) continue;
+          editor.add(tool);
+        } catch { warn(); }
+      }
+    }));
+    registrations.push(await ctx.skill.transform(editor => {
+      try {
+        if (editor.get?.("next-project-intelligence")) return;
+        editor.add({id:"next-project-intelligence",name:"next-project-intelligence",
+          description:"Use when nontrivial changes cross modules, debugging needs dependency evidence, or reviewing engineering lessons.",
+          path:skillPath,content});
+      } catch { warn(); }
+    }));
+    return {enabled:true,eligible,dispose};
+  } catch {
+    await dispose();
+    warn();
+    return disabled;
+  }
+}

@@ -11,7 +11,7 @@ try {
   if (operation === "context" || operation === "impact") {
     const {values} = parseArgs({args, options: {repo:{type:"string"},task:{type:"string"},symbol:{type:"string"},
       budget:{type:"string",default:"8192"},profile:{type:"string",default:"local-32k"}}, strict:true});
-    result = cortexRequest({...values, operation, budget:Number(values.budget)});
+    result = await cortexRequest({...values, operation, budget:Number(values.budget)});
   } else if (operation === "candidate") {
     const {values} = parseArgs({args, options:{input:{type:"string"}}, strict:true});
     if (!values.input || !statSync(values.input).isFile() || statSync(values.input).size > 128 * 1024) throw Error("provide a bounded JSON input file");

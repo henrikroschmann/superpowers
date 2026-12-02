@@ -1,10 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const CORTEX_REVISION = "68e47d03dd525cd672c9232bb860524595ff346f";
+export const CORTEX_REVISION = "b54336a1d2c9e6d869fc17efe58fe6b983ee5685";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -15,13 +15,44 @@ const within = (root, path) => {
   return rel !== "" && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 };
 
-function run(command, args, cwd, timeout = 10000) {
-  // Do not forward API keys or agent session variables to the provider.
-  const allowed = /^(PATH|HOME|USERPROFILE|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|TEMP|TMP|TMPDIR|LANG|LC_ALL)$/i;
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.test(key)));
-  const result = spawnSync(command, args, {cwd, env, encoding: "utf8", timeout, maxBuffer: MAX_BYTES, windowsHide: true});
-  if (result.error || result.status !== 0) throw Error("local command failed or exceeded its limit");
-  return result.stdout;
+// Bound the direct child and drain its output before releasing the caller.
+// This is not a process-tree sandbox: transitive children are not attested.
+export function runLocal(command, args, cwd, timeout = 10000, signal) {
+  return new Promise((resolvePromise, reject) => {
+    if (signal?.aborted) { reject(Error("operation cancelled")); return; }
+    const allowed = /^(PATH|HOME|USERPROFILE|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|TEMP|TMP|TMPDIR|LANG|LC_ALL)$/i;
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.test(key)));
+    const child = spawn(command, args, {cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide:true, shell:false});
+    let failure = null, size = 0;
+    const chunks = [];
+    const stop = reason => {
+      if (!failure) failure = Error(reason);
+      try { child.kill("SIGKILL"); } catch {}
+    };
+    const abort = () => stop("operation cancelled");
+    const timer = setTimeout(() => stop("local command timed out"), timeout);
+    signal?.addEventListener("abort", abort, {once:true});
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    };
+    child.stdout.on("data", chunk => {
+      size += chunk.length;
+      if (size > MAX_BYTES) stop("provider output exceeds limit");
+      else if (!failure) chunks.push(chunk);
+    });
+    child.stderr.on("data", chunk => {
+      size += chunk.length;
+      if (size > MAX_BYTES) stop("provider output exceeds limit");
+    });
+    child.once("error", () => { failure ||= Error("local command could not start"); });
+    child.once("close", code => {
+      cleanup();
+      if (failure || code !== 0) reject(failure || Error("local command failed; initialize the pinned provider and inspect it locally"));
+      else resolvePromise(Buffer.concat(chunks).toString("utf8"));
+    });
+    if (signal?.aborted) abort();
+  });
 }
 
 function readBoundJson(path) {
@@ -31,20 +62,22 @@ function readBoundJson(path) {
   return {data: JSON.parse(raw), digest: hash(raw)};
 }
 
-function snapshot(root, execute) {
-  const head = execute("git", ["rev-parse", "HEAD"], root).trim();
+async function snapshot(root, execute) {
+  const head = (await execute("git", ["rev-parse", "HEAD"], root)).trim();
   if (!/^[a-f0-9]{40,64}$/.test(head)) throw Error("invalid repository HEAD");
-  if (realpathSync(execute("git", ["rev-parse", "--show-toplevel"], root).trim()) !== root) throw Error("use repository root");
-  const dirty = execute("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).cortex"], root);
+  if (realpathSync((await execute("git", ["rev-parse", "--show-toplevel"], root)).trim()) !== root) throw Error("use repository root");
+  const dirty = await execute("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).cortex"], root);
   if (dirty.trim()) throw Error("repository worktree is dirty");
   const brain = realpathSync(join(root, ".cortex"));
   if (!within(root, brain)) throw Error("analysis directory outside repository");
+  if (existsSync(join(brain, ".analysis.lock"))) throw Error("analysis publication in progress");
   const manifestPath = realpathSync(join(brain, "manifest.json"));
   if (!within(brain, manifestPath)) throw Error("manifest outside analysis directory");
   const {data, digest} = readBoundJson(manifestPath);
   if (data.commit !== head || data.worktreeStatus !== "clean" || typeof data.repoPath !== "string" ||
       realpathSync(data.repoPath) !== root) throw Error("analysis is stale, unverified or belongs to another repository");
-  return {head, brain, digest};
+  if (existsSync(join(brain, ".analysis.lock"))) throw Error("analysis publication in progress");
+  return {head, brain, digest, generationId: data.generationId};
 }
 
 function contextResult(data, budget, state) {
@@ -66,9 +99,11 @@ function contextResult(data, budget, state) {
     warnings: Array.isArray(plan.warnings) ? plan.warnings : []};
 }
 
-export function cortexRequest({repo, operation, task, symbol, budget = 8192, profile = "local-32k"},
-  {execute = run, providerRoot = DEFAULT_PROVIDER, revision = CORTEX_REVISION} = {}) {
+export async function cortexRequest({repo, operation, task, symbol, budget = 8192, profile = "local-32k"},
+  {execute, providerRoot = DEFAULT_PROVIDER, revision = CORTEX_REVISION, node = process.execPath, signal} = {}) {
+  const invoke = (command, args, cwd, timeout) => (execute || runLocal)(command, args, cwd, timeout, signal);
   try {
+    if (signal?.aborted) throw Error("operation cancelled");
     if (!["context", "impact"].includes(operation)) throw Error("unsupported operation");
     if (typeof repo !== "string" || !repo.trim()) throw Error("repository required");
     if (operation === "context" && (typeof task !== "string" || !task.trim() || task.length > 4000 ||
@@ -76,12 +111,12 @@ export function cortexRequest({repo, operation, task, symbol, budget = 8192, pro
     if (operation === "impact" && (typeof symbol !== "string" || !symbol.trim() || symbol.length > 500)) throw Error("invalid impact request");
     const root = realpathSync(resolve(repo));
     const cortex = realpathSync(providerRoot);
-    if (realpathSync(execute("git", ["rev-parse", "--show-toplevel"], cortex).trim()) !== cortex ||
-      execute("git", ["rev-parse", "HEAD"], cortex).trim() !== revision ||
-      execute("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"], cortex).trim()) throw Error("Cortex checkout does not match the clean pinned revision");
+    if (realpathSync((await invoke("git", ["rev-parse", "--show-toplevel"], cortex)).trim()) !== cortex ||
+      (await invoke("git", ["rev-parse", "HEAD"], cortex)).trim() !== revision ||
+      (await invoke("git", ["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal"], cortex)).trim()) throw Error("Cortex checkout does not match the clean pinned revision");
     const cli = realpathSync(join(cortex, "cli", "index.js"));
     if (!within(cortex, cli)) throw Error("provider CLI outside checkout");
-    const before = snapshot(root, execute);
+    const before = await snapshot(root, invoke);
     let args;
     let graphDigest = null;
     if (operation === "context") {
@@ -90,14 +125,14 @@ export function cortexRequest({repo, operation, task, symbol, budget = 8192, pro
       const graphPath = realpathSync(join(before.brain, "graph", "manifest.json"));
       if (!within(before.brain, graphPath)) throw Error("graph manifest outside analysis directory");
       const graph = readBoundJson(graphPath);
-      if (graph.data.commit !== before.head || graph.data.dirty === true) throw Error("graph is stale or dirty");
+      if (graph.data.commit !== before.head || graph.data.dirty === true || (before.generationId && graph.data.generationId !== before.generationId)) throw Error("graph is stale or dirty");
       graphDigest = graph.digest;
       args = ["trace-impact", "--graph", join(before.brain, "graph"), "--strict", "--direction", "both", "--", symbol];
     }
-    const raw = execute(process.execPath, [cli, ...args], root, 30000);
+    const raw = await invoke(node, [cli, ...args], root, 30000);
     if (Buffer.byteLength(raw) > MAX_BYTES) throw Error("provider response exceeds limit");
     const data = JSON.parse(raw);
-    const after = snapshot(root, execute);
+    const after = await snapshot(root, invoke);
     if (after.head !== before.head || after.digest !== before.digest) throw Error("analysis changed during request");
     let payload;
     if (operation === "context") {
@@ -110,6 +145,7 @@ export function cortexRequest({repo, operation, task, symbol, budget = 8192, pro
       payload = {directImpact: data.directImpact, indirectImpact: data.indirectImpact, warnings: data.warnings,
         confidence: data.confidence, riskLevel: data.riskLevel};
     }
+    if (signal?.aborted) throw Error("operation cancelled");
     return {schemaVersion: 1, provider: "cortex", providerRevision: revision, status: "ok", trust: "advisory",
       subject: before.head, analysisDigest: before.digest, operation, payload,
       limitation: "Metadata only; estimated budget and HEAD freshness are not authorization, source attestation or completion evidence."};

@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { cortexRequest } from "../provider.mjs";
 
-test("opt-in pinned Cortex CLI on a disposable Git fixture", {skip: process.env.NEXT_CORTEX_LIVE !== "1", timeout: 120000}, t => {
+test("opt-in pinned Cortex CLI on a disposable Git fixture", {skip: process.env.NEXT_CORTEX_LIVE !== "1", timeout: 120000}, async t => {
   const repo = mkdtempSync(join(tmpdir(), "next-live-"));
   t.after(() => rmSync(repo,{recursive:true,force:true}));
   const cli = fileURLToPath(new URL("../../../integrations/cortex/cli/index.js",import.meta.url));
@@ -25,16 +25,15 @@ test("opt-in pinned Cortex CLI on a disposable Git fixture", {skip: process.env.
   assert.equal(manifest.worktreeStatus,"clean");
   assert.equal(manifest.artifacts.repomixFull,undefined);
   assert.equal(manifest.artifacts.repomixCompressed,undefined);
-  const context=cortexRequest({repo,operation:"context",task:"plan changes to add",budget:8192});
+  const context=await cortexRequest({repo,operation:"context",task:"plan changes to add",budget:8192});
   assert.equal(context.status,"ok",context.reason);
   assert.ok(context.payload.estimatedTokens<=8192);
   const nodes=JSON.parse(readFileSync(join(repo,".cortex","graph","nodes.json"),"utf8"));
   const target=nodes.find(x=>x.type==="symbol"&&x.name==="add");
   assert.ok(target,"missing fixture symbol");
-  const impact=cortexRequest({repo,operation:"impact",symbol:target.id});
+  const impact=await cortexRequest({repo,operation:"impact",symbol:target.id});
   assert.equal(impact.status,"ok",impact.reason);
-  if (!impact.payload.directImpact.length&&!impact.payload.indirectImpact.length)
-    assert.ok(impact.payload.warnings.length,"incomplete graph must be surfaced");
+  assert.ok(impact.payload.directImpact.some(item => item.nodeId.includes(":sum")), "known same-file caller must be present");
   writeFileSync(join(repo,"service.ts"),"export function add(){return 0;}");
-  assert.equal(cortexRequest({repo,operation:"context",task:"plan changes"}).status,"blocked");
+  assert.equal((await cortexRequest({repo,operation:"context",task:"plan changes"})).status,"blocked");
 });

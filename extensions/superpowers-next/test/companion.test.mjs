@@ -35,32 +35,32 @@ function fixture(t) {
   };
   return {repo,providerRoot,execute,setManifest,setDirty:()=>dirty=true,setResponse:r=>response=r,calls:()=>calls};
 }
-test("read-only context maps real CLI response shape to bounded metadata",t=>{
+test("read-only context maps real CLI response shape to bounded metadata",async t=>{
   const f=fixture(t);
-  const result=cortexRequest({repo:f.repo,operation:"context",task:"--untrusted task",budget:10},f);
+  const result=await cortexRequest({repo:f.repo,operation:"context",task:"--untrusted task",budget:10},f);
   assert.equal(result.status,"ok");
   assert.equal(result.trust,"advisory");
   assert.equal(result.payload.artifacts[0].path,"manifest.json");
   assert.equal(f.calls(),1);
 });
-test("stale and dirty input are blocked before invoking provider",t=>{
+test("stale and dirty input are blocked before invoking provider",async t=>{
   const f=fixture(t);
   f.setManifest({commit:"b".repeat(40)});
-  assert.equal(cortexRequest({repo:f.repo,operation:"context",task:"plan"},f).status,"blocked");
+  assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan"},f)).status,"blocked");
   f.setManifest();
   f.setDirty();
-  assert.equal(cortexRequest({repo:f.repo,operation:"context",task:"plan"},f).status,"blocked");
+  assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan"},f)).status,"blocked");
   assert.equal(f.calls(),0);
 });
-test("oversized/malformed responses block",t=>{
+test("oversized/malformed responses block",async t=>{
   const f=fixture(t);
   f.setResponse({selectedContextPlan:{estimatedTokens:100,selectedArtifacts:[],fitsBudget:true}});
-  assert.equal(cortexRequest({repo:f.repo,operation:"context",task:"plan",budget:10},f).status,"blocked");
+  assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan",budget:10},f)).status,"blocked");
 });
-test("impact consumes direct/indirect impact arrays, never claims enforcement",t=>{
+test("impact consumes direct/indirect impact arrays, never claims enforcement",async t=>{
   const f=fixture(t);
   f.setResponse({directImpact:[],indirectImpact:[],warnings:["incomplete graph"],errors:[],riskLevel:"low"});
-  const result=cortexRequest({repo:f.repo,operation:"impact",symbol:"symbol:test"},f);
+  const result=await cortexRequest({repo:f.repo,operation:"impact",symbol:"symbol:test"},f);
   assert.equal(result.status,"ok");
   assert.deepEqual(result.payload.warnings,["incomplete graph"]);
 });
@@ -73,7 +73,7 @@ test("ECC-inspired candidate keeps counterevidence and cannot self-promote",()=>
   assert.equal(result.evidenceVerified,false);
   assert.throws(()=>createInstinctCandidate({project:"fixture",trigger:"x",action:"y",evidence:[]}));
 });
-test("stocktake reports duplicate names without changing skills",t=>{
+test("stocktake reports duplicate names without changing skills",async t=>{
   const f=fixture(t);
   const roots=["a","b"].map(x=>join(f.repo,x));
   for (const root of roots) {
