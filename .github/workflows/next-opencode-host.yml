@@ -1,0 +1,40 @@
+name: OpenCode 2.3.2 host smoke
+
+on:
+  push:
+    branches:
+      - research/harness-architecture
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+      - name: Fetch and verify exact host release
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/next-host"
+          curl --fail --location --retry 2 -o "$RUNNER_TEMP/next-host/host.tar.gz" https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-linux-x64-baseline.tar.gz
+          echo "563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0  $RUNNER_TEMP/next-host/host.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/next-host/host.tar.gz" -C "$RUNNER_TEMP/next-host"
+          test -x "$RUNNER_TEMP/next-host/opencode"
+          "$RUNNER_TEMP/next-host/opencode" --version
+          echo "NEXT_OPENCODE_BINARY=$RUNNER_TEMP/next-host/opencode" >> "$GITHUB_ENV"
+      - name: Register replacement in real host with isolated configuration
+        run: node --test extensions/superpowers-next/test/host-smoke.test.mjs
