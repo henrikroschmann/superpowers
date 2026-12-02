@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "provider": "synthetic",
+  "operation": "impact",
+  "scope": "fixture-repo",
+  "subject": "fixture-revision",
+  "status": "partial",
+  "resources": [
+    {
+      "id": "fixture:consumer",
+      "provenance": "synthetic-source",
+      "relation": "depends-on"
+    }
+  ],
+  "unknowns": [
+    "dynamic dispatch not analyzed"
+  ],
+  "trust": "advisory"
+}
