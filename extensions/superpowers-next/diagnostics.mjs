@@ -2,6 +2,7 @@
 const messages = Object.freeze({
   invalid_request:"Invalid Cortex request.",
   cancelled:"Operation cancelled.",
+  queue_full:"Provider queue is full (one active and six waiting); continue source inspection and retry only if necessary.",
   provider_missing:"Pinned Cortex checkout or CLI is missing. Initialize the submodule.",
   provider_revision_mismatch:"Cortex revision does not match the pinned revision. Update the submodule.",
   provider_dirty:"Cortex checkout has local changes. Inspect them; do not discard automatically.",

@@ -1,5 +1,5 @@
 # Superpowers Next: experimental companion
-Opt-in, dependency-free Node 22+ commands. No upstream hooks or skills changed. Cortex is pinned to 3bd9d9e16bbb841748aab77eff5240839501ff15 (0.1.7 research hardening branch); it must be initialized and its dependencies explicitly installed after review. The M0.2 baseline is still open; do not treat this as a released or enforced integration.
+Opt-in, dependency-free Node 22+ commands. No upstream hooks or skills changed. Cortex is pinned to fc3cd08618a2a295b4244514c2541e35299236b8 (0.1.7 research hardening branch); it must be initialized and its dependencies explicitly installed after review. The M0.2 baseline is still open; do not treat this as a released or enforced integration.
 
 From the Superpowers checkout:
 ```sh
@@ -17,3 +17,5 @@ OpenCode V2 can register the companion skill and native tools when explicitly en
 After installing reviewed Cortex dependencies, opt into the real synthetic-repository CLI smoke test with `NEXT_CORTEX_LIVE=1 node --test extensions/superpowers-next/test/live-cortex.test.mjs` (POSIX shell; set the environment variable separately on Windows). This does not run model evaluations.
 
 The new pinned worktree-snapshot revision is experimental; its CI is separate from the previous 115-test baseline.
+
+Operational intelligence candidate: bounded impact, next_find lexical graph search, request queue and corrected manifest accounting. See the OpenCode guide and current CI.

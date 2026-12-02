@@ -5,8 +5,9 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { samePath } from "./paths.mjs";
 import { blockedDiagnostic, ProviderError } from "./diagnostics.mjs";
+import { impactLimits, discoveryLimits } from "./query-limits.mjs";
 
-export const CORTEX_REVISION = "3bd9d9e16bbb841748aab77eff5240839501ff15";
+export const CORTEX_REVISION = "fc3cd08618a2a295b4244514c2541e35299236b8";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -121,16 +122,22 @@ function contextResult(data, budget, state) {
   const total = artifacts.reduce((n, item) => n + item.estimatedTokens, 0);
   if (total !== plan.estimatedTokens || total > budget) throw new ProviderError("response_invalid");
   return {requestedTier: data.requestedTier, strategy: plan.strategy, estimatedTokens: total, artifacts,
+    budgetTokens:plan.budgetTokens,requestedFitsBudget:plan.requestedFitsBudget,requestedOverflowTokens:plan.requestedOverflowTokens,
+    requestedTierWarnings:Array.isArray(plan.requestedTierWarnings)?plan.requestedTierWarnings:[],
     warnings: Array.isArray(plan.warnings) ? plan.warnings : []};
 }
 
-export async function cortexRequest({repo, operation, task, symbol, budget = 8192, profile = "local-32k"},
+export async function cortexRequest({repo, operation, task, symbol, budget, profile = "local-32k",direction,maxDepth,maxResults,includeEvidence},
   {execute, providerRoot = DEFAULT_PROVIDER, revision = CORTEX_REVISION, node = process.execPath, signal} = {}) {
   const invoke = (command, args, cwd, timeout) => (execute || runLocal)(command, args, cwd, timeout, signal);
   try {
     if (signal?.aborted) throw new ProviderError("cancelled");
-    if (!["context", "impact"].includes(operation)) throw new ProviderError("invalid_request");
+    if (!["context", "impact", "discover"].includes(operation)) throw new ProviderError("invalid_request");
     if (typeof repo !== "string" || !repo.trim()) throw new ProviderError("invalid_request");
+    budget ??= operation==="impact"?2000:operation==="discover"?1200:8192;
+    const limits = operation==="impact"?impactLimits({direction,maxDepth,maxResults,budget,includeEvidence}):operation==="discover"?discoveryLimits({maxResults,budget}):null;
+    if(operation!=="context"&&!limits)fail("invalid_request");
+    if(operation==="discover"&&(typeof task!=="string"||!task.trim()||task.length>4000))fail("invalid_request");
     if (operation === "context" && (typeof task !== "string" || !task.trim() || task.length > 4000 ||
       !Number.isSafeInteger(budget) || budget < 1 || budget > 200000 || !["local-32k", "local-96k", "local-175k", "cloud-200k"].includes(profile))) throw new ProviderError("invalid_request");
     if (operation === "impact" && (typeof symbol !== "string" || !symbol.trim() || symbol.length > 500)) throw new ProviderError("invalid_request");
@@ -153,10 +160,13 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
       if (graph.data.commit !== before.head || graph.data.dirty === true || (before.generationId && graph.data.generationId !== before.generationId)) throw new ProviderError("graph_invalid");
       if (before.sourceSubject && (graph.data.sourceSubject?.version !== 1 || graph.data.sourceSubject?.head !== before.head || graph.data.sourceSubject?.digest !== before.sourceSubject.digest)) fail("graph_invalid");
       graphDigest = graph.digest;
-      args = ["trace-impact", "--graph", join(before.brain, "graph"), "--strict", "--direction", "both", "--", symbol];
+      args = operation==="discover"
+        ? ["context","discover","--repo",root,"--brain",".cortex","--max-results",String(limits.maxResults),"--budget",String(limits.budget),"--",task]
+        : ["trace-impact","--graph",join(before.brain,"graph"),"--strict","--compact","--direction",limits.direction,"--max-depth",String(limits.maxDepth),"--max-results",String(limits.maxResults),"--budget-tokens",String(limits.budget),...(limits.includeEvidence?[]:["--no-evidence"]),"--",symbol];
     }
     const raw = await invoke(node, [cli, ...args], root, 30000);
-    if (Buffer.byteLength(raw) > MAX_BYTES) throw Error("provider response exceeds limit");
+    if (Buffer.byteLength(raw) > MAX_BYTES) fail("output_limit");
+    if (operation!=="context" && Buffer.byteLength(raw.trim())>budget*4) fail("output_limit");
     let data;
     try { data = JSON.parse(raw); } catch { fail("response_invalid"); }
     const after = await snapshot(root, invoke, cli, node);
@@ -167,10 +177,21 @@ export async function cortexRequest({repo, operation, task, symbol, budget = 819
     } else {
       const graphAfter = readBoundJson(join(before.brain, "graph", "manifest.json"));
       if (graphAfter.digest !== graphDigest) throw new ProviderError("analysis_changed");
-      if (!isObject(data) || !Array.isArray(data.errors) || data.errors.length ||
-          !Array.isArray(data.directImpact) || !Array.isArray(data.indirectImpact) || !Array.isArray(data.warnings)) throw new ProviderError("response_invalid");
-      payload = {directImpact: data.directImpact, indirectImpact: data.indirectImpact, warnings: data.warnings,
-        confidence: data.confidence, riskLevel: data.riskLevel};
+      if(operation==="discover"){
+        if(!isObject(data)||!Array.isArray(data.targets)||data.targets.length>limits.maxResults||
+           !data.targets.every(x=>isObject(x)&&typeof x.nodeId==="string"&&typeof x.file==="string")||
+           !Number.isSafeInteger(data.estimatedTokens)||data.estimatedTokens>budget||
+           typeof data.truncated!=="boolean")fail("response_invalid");
+        payload={method:data.method,terms:data.terms,targets:data.targets,scanned:data.scanned,matched:data.matched,truncated:data.truncated,estimatedTokens:data.estimatedTokens,warning:data.warning};
+      }else{
+        if(!isObject(data)||!Array.isArray(data.errors)||data.errors.length||
+           !Array.isArray(data.directImpact)||!Array.isArray(data.indirectImpact)||!Array.isArray(data.warnings)||
+           !isObject(data.coverage)||typeof data.coverage.truncated!=="boolean"||
+           !Number.isSafeInteger(data.estimatedTokens)||data.estimatedTokens>budget||
+           data.directImpact.length+data.indirectImpact.length>limits.maxResults)fail("response_invalid");
+        payload={directImpact:data.directImpact,indirectImpact:data.indirectImpact,warnings:data.warnings,
+          confidence:data.confidence,riskLevel:data.riskLevel,coverage:data.coverage,limits:data.limits,estimatedTokens:data.estimatedTokens};
+      }
     }
     if (signal?.aborted) throw new ProviderError("cancelled");
     return {schemaVersion: 1, provider: "cortex", providerRevision: revision, status: "ok", trust: "advisory",

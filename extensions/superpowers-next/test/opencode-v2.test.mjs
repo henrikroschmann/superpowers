@@ -45,7 +45,7 @@ test("native tools are scoped, explicitly permissioned and return advisory metad
   const next=await setupNextV2(f.ctx,{env:f.env,request:f.request});
   t.after(()=>next.dispose());
   assert.equal(next.enabled,true);
-  assert.deepEqual([...f.tools.keys()],["next_context","next_impact","next_learning_candidate"]);
+  assert.deepEqual([...f.tools.keys()],["next_context","next_find","next_impact","next_learning_candidate"]);
   assert.ok(f.skills.has("next-project-intelligence"));
   assert.equal(f.calls(),0);
   const out=parse(await f.tools.get("next_context").execute({task:"investigate"},f.call()));
@@ -89,7 +89,9 @@ test("cancellation, concurrency and disposal stop native requests",async t=>{
   }});
   const ctrl=new AbortController(),tool=f.tools.get("next_context");
   const pending=tool.execute({task:"x"},f.call(ctrl.signal));await ready;
-  assert.equal(parse(await tool.execute({task:"y"},f.call())).status,"blocked");
+  const queuedCtrl=new AbortController();
+  const queued=tool.execute({task:"y"},f.call(queuedCtrl.signal));queuedCtrl.abort();
+  assert.equal(parse(await queued).status,"blocked");
   ctrl.abort();assert.equal(parse(await pending).status,"blocked");
   await next.dispose();assert.equal(f.tools.size,0);
   assert.equal(parse(await tool.execute({task:"z"},f.call())).status,"blocked");
@@ -144,4 +146,27 @@ test("native blocked response exposes safe reason code but never raw error text"
   const out=parse(await f.tools.get("next_context").execute({task:"test"},f.call()));
   assert.equal(out.code,"repo_dirty");
   assert.ok(!JSON.stringify(out).includes("PRIVATE_PATH"));
+});
+
+test("parallel authorized requests serialize instead of failing as busy",async t=>{
+  const f=fixture(t);let active=0,peak=0;const order=[];
+  const next=await setupNextV2(f.ctx,{env:f.env,request:async(input)=>{
+    active++;peak=Math.max(peak,active);order.push(input.task);
+    await new Promise(resolve=>setImmediate(resolve));active--;
+    return {status:"ok",task:input.task};
+  }});
+  t.after(()=>next.dispose());
+  const tool=f.tools.get("next_context");
+  const values=await Promise.all(Array.from({length:6},(_,i)=>tool.execute({task:"task"+i},f.call())));
+  assert.equal(peak,1);assert.equal(order.length,6);
+  assert.ok(values.every(value=>parse(value).status==="ok"));
+});
+test("queue has explicit backpressure and cancellation removes waiters",async()=>{
+  const {createRequestQueue}=await import("../request-queue.mjs");
+  const queue=createRequestQueue(1);const signal=new AbortController();
+  const release=await queue.acquire(signal.signal);const waiting=new AbortController();
+  const pending=queue.acquire(waiting.signal);
+  await assert.rejects(queue.acquire(signal.signal),e=>e.code==="queue_full");
+  waiting.abort();await assert.rejects(pending,e=>e.code==="cancelled");
+  const next=queue.acquire(signal.signal);release();(await next)();
 });

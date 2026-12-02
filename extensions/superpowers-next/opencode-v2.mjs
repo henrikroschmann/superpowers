@@ -2,7 +2,9 @@ import { statSync, readFileSync } from "node:fs";
 import { canonicalPath as canonical, samePath } from "./paths.mjs";
 import { fileURLToPath } from "node:url";
 import { cortexRequest } from "./provider.mjs";
-import { blockedDiagnostic } from "./diagnostics.mjs";
+import { blockedDiagnostic, ProviderError } from "./diagnostics.mjs";
+import { createRequestQueue } from "./request-queue.mjs";
+import { impactLimits, discoveryLimits } from "./query-limits.mjs";
 import { createInstinctCandidate } from "./learning.mjs";
 
 const MAX_RESULT_BYTES = 48 * 1024;
@@ -20,7 +22,7 @@ const unavailable = reason => result({status:"blocked",reason});
 const objectSchema = (properties, required) => ({type:"object",properties,required,additionalProperties:false});
 const str = maxLength => ({type:"string",minLength:1,maxLength});
 
-export const NEXT_HINT = "\n\n**Optional project intelligence:** For nontrivial changes or debugging across modules, use the next-project-intelligence skill when it is available. The next_context and next_impact tools provide advisory repository metadata only. If unavailable, stale, denied or incomplete, continue with ordinary Superpowers investigation; do not retry permissions, auto-install, or bypass verification. Keep learning candidates local to the current session unless the human explicitly requests durable storage.";
+export const NEXT_HINT = "\n\n**Optional project intelligence:** For nontrivial changes or debugging across modules, use the next-project-intelligence skill when it is available. The next_context, next_find and next_impact tools provide advisory repository metadata only. If unavailable, stale, denied or incomplete, continue with ordinary Superpowers investigation; do not retry permissions, auto-install, or bypass verification. Keep learning candidates local to the current session unless the human explicitly requests durable storage.";
 
 // Only an operator's launch environment can authorize a whole repository's
 // analysis metadata. A repository config or a model tool argument cannot opt in.
@@ -42,7 +44,8 @@ export async function setupNextV2(ctx, {
     if (!statSync(repo).isDirectory() || !statSync(node).isFile()) return disable("invalid_path_type");
   } catch { return disable("path_stat_failed"); }
   const workspace = ctx.location.workspaceID ?? null;
-  let disposed = false, busy = false;
+  let disposed = false;
+  const queue = createRequestQueue(6);
   const controller = new AbortController();
   const registrations = [];
   const eligible = async sessionID => {
@@ -74,7 +77,8 @@ export async function setupNextV2(ctx, {
         Object.keys(input).some(k => !["task","budget","profile"].includes(k)) ||
         (input.budget !== undefined && (!Number.isSafeInteger(input.budget) || input.budget < 1 || input.budget > 200000)) ||
         (input.profile !== undefined && !profiles.includes(input.profile)))) return unavailable("Invalid context request");
-    if (operation === "impact" && (!bounded(input.symbol,500) || Object.keys(input).some(k => k !== "symbol"))) return unavailable("Invalid impact request");
+    if (operation === "impact" && (!bounded(input.symbol,500) || !impactLimits(input) || Object.keys(input).some(k => !["symbol","direction","maxDepth","maxResults","budget","includeEvidence"].includes(k)))) return unavailable("Invalid impact request");
+    if (operation === "discover" && (!bounded(input.task,4000) || !discoveryLimits(input) || Object.keys(input).some(k => !["task","maxResults","budget"].includes(k)))) return unavailable("Invalid discovery request");
     if (operation === "candidate" && Object.keys(input).some(k => !["trigger","action","evidence"].includes(k))) return unavailable("Invalid learning candidate request");
 
     // Host permission rejection must propagate. This is explicit whole-repo
@@ -88,20 +92,24 @@ export async function setupNextV2(ctx, {
       try { return result(createInstinctCandidate({...input,project:repo})); }
       catch { return unavailable("Candidate requires a bounded trigger, action and evidence references"); }
     }
-    if (busy) return unavailable("Cortex already has a request in flight for this plugin instance");
-    busy = true;
     const signal = AbortSignal.any([controller.signal,call.signal,AbortSignal.timeout(60000)]);
+    let release;
     try {
-      const value = await request({repo,operation,task:input.task,symbol:input.symbol,budget:input.budget,profile:input.profile},{node,signal});
+      release = await queue.acquire(signal);
+      // Recheck scope after waiting: permissions may have been granted to a
+      // previous location; never start a queued operation in a changed scope.
+      if(signal.aborted||!(await eligible(call.sessionID)))return unavailable("Session changed or call cancelled while queued");
+      const value = await request({repo,operation,...input},{node,signal});
       if (signal.aborted || !(await eligible(call.sessionID))) return unavailable("Session changed or call cancelled");
       // Do not leak absolute installation paths or raw exceptions via blocked native results.
       return value.status === "ok" ? result(value) : result(blockedDiagnostic(value.code));
-    } catch { return result(blockedDiagnostic("provider_failure")); }
-    finally { busy = false; }
+    } catch(error) { return result(blockedDiagnostic(error instanceof ProviderError?error.code:"provider_failure")); }
+    finally { release?.(); }
   };
   const tools = [
     {name:"next_context",description:"Select bounded advisory context metadata for the approved repository. Use for nontrivial planning or debugging. Requires existing fresh Cortex analysis and explicit repository permission.",input:objectSchema({task:str(4000),budget:{type:"integer",minimum:1,maximum:200000},profile:{type:"string",enum:profiles}},["task"]),execute:execute("context")},
-    {name:"next_impact",description:"Trace advisory dependency impact from an exact known graph symbol ID in the approved repository. An empty trace is not proof of no dependencies.",input:objectSchema({symbol:str(500)},["symbol"]),execute:execute("impact")},
+    {name:"next_find",description:"Find ranked repository files and exact graph IDs using concrete failure terms, test names, routes or symbols. Lexical matches are leads, not proof.",input:objectSchema({task:str(4000),maxResults:{type:"integer",minimum:1,maximum:30},budget:{type:"integer",minimum:256,maximum:2000}},["task"]),execute:execute("discover")},
+    {name:"next_impact",description:"Bounded ranked dependency impact from an exact graph ID (use next_find first). Prefer one direction and depth 1–2. Check truncation and verify against source.",input:objectSchema({symbol:str(500),direction:{type:"string",enum:["forward","reverse","both"]},maxDepth:{type:"integer",minimum:1,maximum:4},maxResults:{type:"integer",minimum:1,maximum:100},budget:{type:"integer",minimum:256,maximum:4000},includeEvidence:{type:"boolean"}},["symbol"]),execute:execute("impact")},
     {name:"next_learning_candidate",description:"Construct an advisory project-scoped observation from curated evidence and counterevidence. Does not read transcripts, write memory, approve or promote anything.",input:objectSchema({trigger:str(500),action:str(1000),evidence:{type:"array",minItems:1,maxItems:50,items:objectSchema({ref:str(500),subject:str(200),direction:{type:"string",enum:["supports","contradicts"]},observation:str(1000)},["ref","subject","direction","observation"])}},["trigger","action","evidence"]),execute:execute("candidate")}
   ].map(tool => ({...tool,options:{codemode:false}}));
   try {

@@ -61,7 +61,7 @@ test("oversized/malformed responses block",async t=>{
 });
 test("impact consumes direct/indirect impact arrays, never claims enforcement",async t=>{
   const f=fixture(t);
-  f.setResponse({directImpact:[],indirectImpact:[],warnings:["incomplete graph"],errors:[],riskLevel:"low"});
+  f.setResponse({directImpact:[],indirectImpact:[],warnings:["incomplete graph"],errors:[],riskLevel:"low",coverage:{truncated:false},estimatedTokens:100});
   const result=await cortexRequest({repo:f.repo,operation:"impact",symbol:"symbol:test"},f);
   assert.equal(result.status,"ok",result.reason);
   assert.deepEqual(result.payload.warnings,["incomplete graph"]);
@@ -100,4 +100,13 @@ test("dirty worktree may use only an exact bound source fingerprint",async t=>{
   assert.equal(stale.code,"analysis_stale");
   f.setSubject({version:1,status:"unbound"});
   assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan",budget:10},f)).code,"analysis_unverified");
+});
+
+test("discovery is bounded and returns exact graph IDs",async t=>{
+  const f=fixture(t);
+  f.setResponse({method:"lexical-graph-v1",targets:[{nodeId:"symbol:sample",file:"sample.ts"}],estimatedTokens:100,truncated:false});
+  const result=await cortexRequest({repo:f.repo,operation:"discover",task:"sample"},f);
+  assert.equal(result.status,"ok",result.reason);
+  assert.equal(result.payload.targets[0].nodeId,"symbol:sample");
+  assert.equal((await cortexRequest({repo:f.repo,operation:"impact",symbol:"x",maxDepth:100},f)).code,"invalid_request");
 });
