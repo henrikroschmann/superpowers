@@ -2,6 +2,7 @@ import { statSync, readFileSync } from "node:fs";
 import { canonicalPath as canonical, samePath } from "./paths.mjs";
 import { fileURLToPath } from "node:url";
 import { cortexRequest } from "./provider.mjs";
+import { blockedDiagnostic } from "./diagnostics.mjs";
 import { createInstinctCandidate } from "./learning.mjs";
 
 const MAX_RESULT_BYTES = 48 * 1024;
@@ -94,8 +95,8 @@ export async function setupNextV2(ctx, {
       const value = await request({repo,operation,task:input.task,symbol:input.symbol,budget:input.budget,profile:input.profile},{node,signal});
       if (signal.aborted || !(await eligible(call.sessionID))) return unavailable("Session changed or call cancelled");
       // Do not leak absolute installation paths or raw exceptions via blocked native results.
-      return value.status === "ok" ? result(value) : unavailable("Provider unavailable, stale, dirty, cancelled or invalid; inspect locally with the companion CLI or fall back to source inspection");
-    } catch { return unavailable("Provider request failed; use ordinary source inspection"); }
+      return value.status === "ok" ? result(value) : result(blockedDiagnostic(value.code));
+    } catch { return result(blockedDiagnostic("provider_failure")); }
     finally { busy = false; }
   };
   const tools = [

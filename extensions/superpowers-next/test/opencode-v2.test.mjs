@@ -7,8 +7,8 @@ import { runLocal } from "../provider.mjs";
 import plugin, { SuperpowersPlugin } from "../../../.opencode/plugins/superpowers.js";
 
 function fixture(t) {
-  const repo = realpathSync(mkdtempSync(tmpdir()+"/next-native-"));
-  const other = realpathSync(mkdtempSync(tmpdir()+"/next-other-"));
+  const repo = realpathSync.native(mkdtempSync(tmpdir()+"/next-native-"));
+  const other = realpathSync.native(mkdtempSync(tmpdir()+"/next-other-"));
   t.after(() => {rmSync(repo,{force:true,recursive:true});rmSync(other,{force:true,recursive:true});});
   const env = {SUPERPOWERS_NEXT_REPO:repo,SUPERPOWERS_NEXT_NODE:process.execPath};
   const tools = new Map(), skills = new Map(), hooks = new Map(), permissions = [];
@@ -105,7 +105,7 @@ test("optional registration failure preserves existing tools and bootstrap",asyn
 test("provider child is cancellable, times out and bounds output",async t=>{
   const f=fixture(t);
   assert.equal(await runLocal(process.execPath,["-e","process.stdout.write('ok')"],f.repo),"ok");
-  await assert.rejects(runLocal(process.execPath,["-e","setInterval(()=>{},1000)"],f.repo,100),/timed out/);
+  await assert.rejects(runLocal(process.execPath,["-e","setInterval(()=>{},1000)"],f.repo,100),/time limit/);
   const ctrl=new AbortController();const pending=runLocal(process.execPath,["-e","setInterval(()=>{},1000)"],f.repo,5000,ctrl.signal);ctrl.abort();
   await assert.rejects(pending,/cancelled/);
   await assert.rejects(runLocal(process.execPath,["-e","process.stdout.write('x'.repeat(2200000))"],f.repo),/output exceeds/);
@@ -135,4 +135,13 @@ test("activation diagnostics distinguish configuration from incompatible hosts",
   const cases=[[f.ctx,{},"missing_repo_environment"],[f.ctx,{SUPERPOWERS_NEXT_REPO:f.repo},"missing_node_environment"],[f.ctx,{...f.env,SUPERPOWERS_NEXT_REPO:f.other},"host_location_mismatch"],[{...f.ctx,permission:{}},f.env,"host_api_incompatible"]];
   for(const [ctx,env,expected] of cases){const result=await setupNextV2(ctx,{env,debug:code=>codes.push(code)});assert.equal(result.enabled,false);assert.equal(result.reason,expected);assert.equal(codes.at(-1),expected);}
   const next=await setupNextV2(f.ctx,{env:f.env,debug:code=>codes.push(code)});t.after(()=>next.dispose());assert.equal(codes.at(-1),"registration_configured");assert.equal(f.calls(),0);
+});
+
+test("native blocked response exposes safe reason code but never raw error text",async t=>{
+  const f=fixture(t);
+  const next=await setupNextV2(f.ctx,{env:f.env,request:async()=>({status:"blocked",code:"repo_dirty",reason:"PRIVATE_PATH"})});
+  t.after(()=>next.dispose());
+  const out=parse(await f.tools.get("next_context").execute({task:"test"},f.call()));
+  assert.equal(out.code,"repo_dirty");
+  assert.ok(!JSON.stringify(out).includes("PRIVATE_PATH"));
 });

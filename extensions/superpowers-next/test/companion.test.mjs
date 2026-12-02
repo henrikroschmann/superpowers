@@ -10,7 +10,7 @@ import { stocktake } from "../stocktake.mjs";
 function fixture(t) {
   const tmp = mkdtempSync(join(tmpdir(), "sp-next-"));
   t.after(() => rmSync(tmp,{recursive:true,force:true}));
-  const repo = realpathSync(tmp);
+  const repo = realpathSync.native(tmp);
   const providerRoot = join(repo,"provider");
   mkdirSync(join(providerRoot,"cli"),{recursive:true});
   writeFileSync(join(providerRoot,"cli","index.js"),"// fake");
@@ -38,7 +38,7 @@ function fixture(t) {
 test("read-only context maps real CLI response shape to bounded metadata",async t=>{
   const f=fixture(t);
   const result=await cortexRequest({repo:f.repo,operation:"context",task:"--untrusted task",budget:10},f);
-  assert.equal(result.status,"ok");
+  assert.equal(result.status,"ok",result.reason);
   assert.equal(result.trust,"advisory");
   assert.equal(result.payload.artifacts[0].path,"manifest.json");
   assert.equal(f.calls(),1);
@@ -46,10 +46,10 @@ test("read-only context maps real CLI response shape to bounded metadata",async 
 test("stale and dirty input are blocked before invoking provider",async t=>{
   const f=fixture(t);
   f.setManifest({commit:"b".repeat(40)});
-  assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan"},f)).status,"blocked");
+  assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan"},f)).code,"analysis_stale");
   f.setManifest();
   f.setDirty();
-  assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan"},f)).status,"blocked");
+  assert.equal((await cortexRequest({repo:f.repo,operation:"context",task:"plan"},f)).code,"repo_dirty");
   assert.equal(f.calls(),0);
 });
 test("oversized/malformed responses block",async t=>{
@@ -61,7 +61,7 @@ test("impact consumes direct/indirect impact arrays, never claims enforcement",a
   const f=fixture(t);
   f.setResponse({directImpact:[],indirectImpact:[],warnings:["incomplete graph"],errors:[],riskLevel:"low"});
   const result=await cortexRequest({repo:f.repo,operation:"impact",symbol:"symbol:test"},f);
-  assert.equal(result.status,"ok");
+  assert.equal(result.status,"ok",result.reason);
   assert.deepEqual(result.payload.warnings,["incomplete graph"]);
 });
 test("ECC-inspired candidate keeps counterevidence and cannot self-promote",()=>{
