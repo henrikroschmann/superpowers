@@ -1,5 +1,5 @@
 # Superpowers Next: experimental companion
-Opt-in, dependency-free Node 22+ commands. No upstream hooks or skills changed. Cortex is pinned to 402ab1c5447e0291eb9d550b8d648e88abb096ac (0.1.7 research hardening branch); it must be initialized and its dependencies explicitly installed after review. The M0.2 baseline is still open; do not treat this as a released or enforced integration.
+Opt-in, dependency-free Node 22+ commands. No upstream hooks or skills changed. Cortex is pinned to 68e47d03dd525cd672c9232bb860524595ff346f (0.1.7 research hardening branch); it must be initialized and its dependencies explicitly installed after review. The M0.2 baseline is still open; do not treat this as a released or enforced integration.
 
 From the Superpowers checkout:
 ```sh

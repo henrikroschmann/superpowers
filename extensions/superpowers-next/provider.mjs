@@ -4,7 +4,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const CORTEX_REVISION = "402ab1c5447e0291eb9d550b8d648e88abb096ac";
+export const CORTEX_REVISION = "68e47d03dd525cd672c9232bb860524595ff346f";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -72,7 +72,7 @@ export function cortexRequest({repo, operation, task, symbol, budget = 8192, pro
     if (!["context", "impact"].includes(operation)) throw Error("unsupported operation");
     if (typeof repo !== "string" || !repo.trim()) throw Error("repository required");
     if (operation === "context" && (typeof task !== "string" || !task.trim() || task.length > 4000 ||
-      !Number.isSafeInteger(budget) || budget < 1 || budget > 200000 || !["local-32k", "cloud-200k"].includes(profile))) throw Error("invalid context request");
+      !Number.isSafeInteger(budget) || budget < 1 || budget > 200000 || !["local-32k", "local-96k", "local-175k", "cloud-200k"].includes(profile))) throw Error("invalid context request");
     if (operation === "impact" && (typeof symbol !== "string" || !symbol.trim() || symbol.length > 500)) throw Error("invalid impact request");
     const root = realpathSync(resolve(repo));
     const cortex = realpathSync(providerRoot);
