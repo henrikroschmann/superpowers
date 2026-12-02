@@ -7,7 +7,7 @@ import { samePath } from "./paths.mjs";
 import { blockedDiagnostic, ProviderError } from "./diagnostics.mjs";
 import { impactLimits, discoveryLimits } from "./query-limits.mjs";
 
-export const CORTEX_REVISION = "a5bb225561d88cad1d34b3919dfdaf072d5e43af";
+export const CORTEX_REVISION = "1c955403452d7be54b87681f1f1a26d7e45a7451";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -182,7 +182,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget, prof
            !data.targets.every(x=>isObject(x)&&typeof x.nodeId==="string"&&typeof x.file==="string")||
            !Number.isSafeInteger(data.estimatedTokens)||data.estimatedTokens>budget||
            typeof data.truncated!=="boolean")fail("response_invalid");
-        payload={method:data.method,terms:data.terms,targets:data.targets,scanned:data.scanned,matched:data.matched,truncated:data.truncated,estimatedTokens:data.estimatedTokens,warning:data.warning};
+        payload={method:data.method,terms:data.terms,targets:data.targets,scanned:data.scanned,matched:data.matched,matchedFiles:data.matchedFiles,truncated:data.truncated,estimatedTokens:data.estimatedTokens,warning:data.warning};
       }else{
         if(!isObject(data)||!Array.isArray(data.errors)||data.errors.length||
            !Array.isArray(data.directImpact)||!Array.isArray(data.indirectImpact)||!Array.isArray(data.warnings)||

@@ -32,7 +32,10 @@ test("opt-in pinned Cortex CLI on a disposable Git fixture", {skip: process.env.
   assert.equal(manifest.artifacts.manifest.sizeBytes,Buffer.byteLength(readFileSync(join(repo,".cortex","manifest.json"))));
   const discovery=await cortexRequest({repo,operation:"discover",task:"sum add service"});
   assert.equal(discovery.status,"ok",discovery.reason);
+  assert.equal(discovery.payload.method,"lexical-graph-v2");
   assert.ok(discovery.payload.targets.some(x=>x.nodeId.includes(":sum")));
+  assert.equal(discovery.payload.matchedFiles,1);
+  assert.equal(new Set(discovery.payload.targets.map(x=>x.file)).size,discovery.payload.targets.length);
   const nodes=JSON.parse(readFileSync(join(repo,".cortex","graph","nodes.json"),"utf8"));
   const target=nodes.find(x=>x.type==="symbol"&&x.name==="add");
   assert.ok(target,"missing fixture symbol");
