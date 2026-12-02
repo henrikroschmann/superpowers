@@ -1,0 +1,5 @@
+# Vision
+Evolve Superpowers from a prompt-led methodology with existing executable helpers into an adaptive, evidence-driven engineering harness. Improve delivered software, not the volume of process.
+Eight capabilities: engineering memory with provenance; architecture fitness; dependency-aware planning; risk-based verification; independent adversarial review; context budgeting; risk-adaptive methodology; controlled methodology improvement.
+Users: developers and teams working across coding agents, including local models. Preserve human design approval and existing TDD/verification discipline. Support project-specific constraints without embedding any employer or personal project data.
+Success: fewer escaped defects, unsupported completion claims, repeated mistakes and architecture violations at acceptable cost. See evaluation.md. Non-goals: replace coding agents, promise universal security, create hundreds of skills, require cloud services, silently rewrite policy, or build a new scheduler before proving a need.
