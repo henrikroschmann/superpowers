@@ -370,8 +370,7 @@ async function setup(ctx) {
   // See issue #2391.
   const injectBootstrap = async (event) => {
     try {
-      const mapping = nextHint && await next.eligible(event.sessionID) ? V2_MAPPING + nextHint : V2_MAPPING;
-      const bootstrap = getBootstrapContent(mapping);
+      let bootstrap = getBootstrapContent(V2_MAPPING);
       if (!bootstrap || !event.messages || !event.messages.length) return;
       const firstUser = event.messages.find(m => m.role === 'user');
       if (firstUser && (!firstUser.content || !firstUser.content.length)) return;
@@ -384,6 +383,8 @@ async function setup(ctx) {
         (id) => ctx.session.get({ sessionID: id }),
         event.sessionID,
       )) return;
+
+      if (nextHint && await next.eligible(event.sessionID)) bootstrap = getBootstrapContent(V2_MAPPING + nextHint);
 
       // Native compaction can leave only an opaque checkpoint. Keep it
       // intact and append the transient bootstrap as a user message.

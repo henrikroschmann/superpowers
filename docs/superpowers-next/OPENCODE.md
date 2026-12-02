@@ -1,0 +1,34 @@
+# OpenCode V2 replacement candidate
+
+Status: release candidate under evaluation, not a certified production release. The fork uses the same plugin ID, root entrypoint, Superpowers skills and bootstrap as upstream 7.0.2. Do not install upstream and this fork simultaneously. V1 continues to use upstream behavior only. Native Next targets OpenCode 2.3.2 (source-verified API, live host test required). The optional integration is disabled unless an operator explicitly enables one exact repository and a trusted absolute Node executable. No automatic analysis, dependency installation, remote fetch, background observer, raw transcript recording, or model calls are added. Cortex is pinned as a Git submodule.
+
+## Installation (candidate)
+
+Close OpenCode and stop its service; keep a copy of the active config and original plugin spec. Review the fork, Cortex license/dependencies and local security policies. Clone the research branch recursively to a trusted location outside the project. Pin the exact tested commit before production use.
+
+```powershell
+git clone --recurse-submodules -b research/harness-architecture https://github.com/henrikroschmann/superpowers.git "$HOME/superpowers-next"
+npm ci --prefix "$HOME/superpowers-next/integrations/cortex"
+```
+
+In the active V2 config replace ONLY the original Superpowers entry with the absolute cloned directory (not the JS file, not a git package spec). Preserve all other plugins, providers and permissions. Example: `{"plugins":["C:/Users/you/superpowers-next"]}` is the relevant fragment, not a complete replacement config. Disable legacy duplicate symlinks if present. A git package install may not include the submodule. No global installation script edits config automatically.
+
+With Next disabled, verify normal Superpowers behavior. For an approved synthetic or personal repo, prepare analysis explicitly with:
+```powershell
+$env:SUPERPOWERS_NEXT_REPO = (Get-Location).Path
+$env:SUPERPOWERS_NEXT_NODE = (Get-Command node).Source
+& $env:SUPERPOWERS_NEXT_NODE "$HOME/superpowers-next/integrations/cortex/cli/index.js" analyze $env:SUPERPOWERS_NEXT_REPO --out (Join-Path $env:SUPERPOWERS_NEXT_REPO ".cortex") --no-install
+opencode
+```
+
+Use a dedicated local server/process whose environment contains these variables; restarting an unrelated existing background service may not inherit them. Run from the exact clean Git root, not a nested directory or another worktree. Ensure `.cortex` is excluded from Git. Native tools appear only when the V2 host provides the required permission, skill, tool and session APIs. The scope is the whole approved repository's metadata, not per-file ACLs. Explicit host permission actions are `next_cortex_read` and `next_learning_candidate`; configure deny/ask as appropriate. Never enable on code whose full graph metadata is not approved for the active model/provider.
+
+Tools: next_context, next_impact, next_learning_candidate. The first two only use fresh existing metadata; candidates are returned to the current session, not written to durable memory. All are advisory. Context output can reach the model via normal OpenCode tool results; local Cortex processing does not make a remote model local. Tool calls use bounded asynchronous direct subprocesses, a 60-second overall budget and cancellation, not a process-tree sandbox. If Cortex fails, continue ordinary Superpowers; do not retry permissions or bypass them via CLI.
+
+## Verification and rollback
+
+Run upstream compatibility tests and native/companion tests, then the real Cortex fixture (`NEXT_CORTEX_LIVE=1` on POSIX, set env separately on Windows). Check real host plugin list, native tool list, permission rejection, context and impact, child sessions, compaction, cancellation, and no duplicate bootstrap. In a clean host session, verify "Let's make a react todo list" triggers brainstorming before code. Run independent paired task evals and review dependency/egress boundaries before declaring production-ready. No paid model calls in CI.
+
+For rollback, stop the service, restore the original config entry or backup, remove the opt-in environment variables and restart. Keep Cortex data separate; uninstalling the fork does not delete project artifacts. Do not use a floating branch for production.
+
+API sources: https://github.com/anomalyco/opencode/tree/v2.3.2/packages/plugin/src/promise and https://github.com/anomalyco/opencode/blob/v2.3.2/packages/schema/src/session.ts. Documentation: https://opencode.ai/docs/build/plugins/server. Native tool support is not guaranteed on older V2 versions.

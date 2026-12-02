@@ -1,0 +1,44 @@
+name: Superpowers Next compatibility
+
+on:
+  push:
+    branches:
+      - research/harness-architecture
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+      - name: Upstream OpenCode regression suite
+        if: runner.os == 'Linux'
+        run: bash tests/opencode/run-tests.sh
+      - name: Native adapter and companion contract tests
+        run: node --test extensions/superpowers-next/test/companion.test.mjs extensions/superpowers-next/test/opencode-v2.test.mjs
+      - name: Install pinned Cortex dependencies for synthetic fixture
+        run: npm ci --prefix integrations/cortex
+      - name: Real pinned Cortex CLI integration
+        env:
+          NEXT_CORTEX_LIVE: '1'
+        run: node --test extensions/superpowers-next/test/live-cortex.test.mjs

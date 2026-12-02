@@ -80,7 +80,7 @@ export async function setupNextV2(ctx, {
     await ctx.permission.assert({sessionID:call.sessionID,agent:call.agent,
       source:{type:"tool",messageID:call.messageID,id:call.id},
       action:operation === "candidate" ? "next_learning_candidate" : "next_cortex_read",
-      resources:[repo], metadata:{scope:"whole-repository metadata; may include internal names and relationships; no artifact content or mutation"}});
+      resources:[repo], save:[], metadata:{scope:"whole-repository metadata; may include internal names and relationships; no artifact content or mutation"}});
     if (call.signal.aborted || !(await eligible(call.sessionID))) return unavailable("Session changed or call cancelled");
     if (operation === "candidate") {
       try { return result(createInstinctCandidate({...input,project:repo})); }
