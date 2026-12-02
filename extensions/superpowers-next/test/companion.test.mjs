@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cortexRequest, CORTEX_REVISION } from "../provider.mjs";
+import { createInstinctCandidate } from "../learning.mjs";
+import { stocktake } from "../stocktake.mjs";
+
+function fixture(t) {
+  const tmp = mkdtempSync(join(tmpdir(), "sp-next-"));
+  t.after(() => rmSync(tmp,{recursive:true,force:true}));
+  const repo = realpathSync(tmp);
+  const providerRoot = join(repo,"provider");
+  mkdirSync(join(providerRoot,"cli"),{recursive:true});
+  writeFileSync(join(providerRoot,"cli","index.js"),"// fake");
+  const brain = join(repo,".cortex");
+  mkdirSync(join(brain,"graph"),{recursive:true});
+  const head = "a".repeat(40);
+  const manifest = join(brain,"manifest.json");
+  const setManifest = (override={}) => writeFileSync(manifest, JSON.stringify({commit:head,worktreeStatus:"clean",repoPath:repo,...override}));
+  setManifest();
+  writeFileSync(join(brain,"graph","manifest.json"), JSON.stringify({commit:head,dirty:false}));
+  let dirty = false, calls = 0, response = {requestedTier:"tier-2-navigate",selectedContextPlan:{strategy:"static-tier",estimatedTokens:2,budgetTokens:10,fitsBudget:true,selectedArtifacts:[{key:"manifest",path:manifest,estimatedTokens:2}]}};
+  const execute = (command,args,cwd) => {
+    if (command === "git") {
+      if (args.includes("--show-toplevel")) return cwd;
+      if (args.includes("HEAD")) return cwd === providerRoot ? CORTEX_REVISION : head;
+      if (args.includes("status")) return cwd === repo && dirty ? " M a.js" : "";
+    }
+    calls++;
+    assert.equal(command,process.execPath);
+    assert.equal(args.includes("--"),true);
+    return JSON.stringify(response);
+  };
+  return {repo,providerRoot,execute,setManifest,setDirty:()=>dirty=true,setResponse:r=>response=r,calls:()=>calls};
+}
+test("read-only context maps real CLI response shape to bounded metadata",t=>{
+  const f=fixture(t);
+  const result=cortexRequest({repo:f.repo,operation:"context",task:"--untrusted task",budget:10},f);
+  assert.equal(result.status,"ok");
+  assert.equal(result.trust,"advisory");
+  assert.equal(result.payload.artifacts[0].path,"manifest.json");
+  assert.equal(f.calls(),1);
+});
+test("stale and dirty input are blocked before invoking provider",t=>{
+  const f=fixture(t);
+  f.setManifest({commit:"b".repeat(40)});
+  assert.equal(cortexRequest({repo:f.repo,operation:"context",task:"plan"},f).status,"blocked");
+  f.setManifest();
+  f.setDirty();
+  assert.equal(cortexRequest({repo:f.repo,operation:"context",task:"plan"},f).status,"blocked");
+  assert.equal(f.calls(),0);
+});
+test("oversized/malformed responses block",t=>{
+  const f=fixture(t);
+  f.setResponse({selectedContextPlan:{estimatedTokens:100,selectedArtifacts:[],fitsBudget:true}});
+  assert.equal(cortexRequest({repo:f.repo,operation:"context",task:"plan",budget:10},f).status,"blocked");
+});
+test("impact consumes direct/indirect impact arrays, never claims enforcement",t=>{
+  const f=fixture(t);
+  f.setResponse({directImpact:[],indirectImpact:[],warnings:["incomplete graph"],errors:[],riskLevel:"low"});
+  const result=cortexRequest({repo:f.repo,operation:"impact",symbol:"symbol:test"},f);
+  assert.equal(result.status,"ok");
+  assert.deepEqual(result.payload.warnings,["incomplete graph"]);
+});
+test("ECC-inspired candidate keeps counterevidence and cannot self-promote",()=>{
+  const result=createInstinctCandidate({project:"fixture",trigger:"consumer change",action:"check retries",
+    evidence:[{ref:"test",subject:"revision",direction:"contradicts",observation:"test failed"}],status:"approved",authority:"policy"});
+  assert.equal(result.status,"candidate");
+  assert.equal(result.authority,"advisory");
+  assert.equal(result.review.contradictory,true);
+  assert.equal(result.evidenceVerified,false);
+  assert.throws(()=>createInstinctCandidate({project:"fixture",trigger:"x",action:"y",evidence:[]}));
+});
+test("stocktake reports duplicate names without changing skills",t=>{
+  const f=fixture(t);
+  const roots=["a","b"].map(x=>join(f.repo,x));
+  for (const root of roots) {
+    mkdirSync(join(root,"skill"),{recursive:true});
+    writeFileSync(join(root,"skill","SKILL.md"),"---\nname: duplicate\ndescription: test\n---\n");
+  }
+  const result=stocktake(roots);
+  assert.equal(result.inventory.length,2);
+  assert.equal(result.findings[0].kind,"duplicate-name");
+});
