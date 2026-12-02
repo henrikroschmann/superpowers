@@ -4,7 +4,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const CORTEX_REVISION = "9c44e816b8b90ef271d85a27a3e7ce5ecb270beb";
+export const CORTEX_REVISION = "402ab1c5447e0291eb9d550b8d648e88abb096ac";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");

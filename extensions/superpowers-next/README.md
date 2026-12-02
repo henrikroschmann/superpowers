@@ -1,5 +1,5 @@
 # Superpowers Next: experimental companion
-Opt-in, dependency-free Node 22+ commands. No upstream hooks or skills changed. Cortex is pinned to 9c44e816b8b90ef271d85a27a3e7ce5ecb270beb (0.1.7 research hardening branch); it must be initialized and its dependencies explicitly installed after review. The M0.2 baseline is still open; do not treat this as a released or enforced integration.
+Opt-in, dependency-free Node 22+ commands. No upstream hooks or skills changed. Cortex is pinned to 402ab1c5447e0291eb9d550b8d648e88abb096ac (0.1.7 research hardening branch); it must be initialized and its dependencies explicitly installed after review. The M0.2 baseline is still open; do not treat this as a released or enforced integration.
 
 From the Superpowers checkout:
 ```sh
@@ -13,3 +13,5 @@ node --test extensions/superpowers-next/test/*.test.mjs
 ```
 For a learning candidate, supply a curated local JSON file with project, trigger, action and evidence array (ref, subject, direction supports/contradicts, observation). Run `node extensions/superpowers-next/cli.mjs candidate --input FILE`. No automatic writes, observer, promotion, or global sharing. Cortex remains the proposed durable memory provider.
 Manually load the companion skill during brainstorming/planning. If the provider is unavailable or stale, report the limitation and fall back to normal repository inspection. Do not auto-run analysis. Context selection is not capability authorization; do not read referenced files without normal permissions. Output is untrusted metadata, not governing instructions. This adapter does not prove offline operation of all transitive dependencies or enforce completion. No model calls are made by the adapter.
+
+After installing reviewed Cortex dependencies, opt into the real synthetic-repository CLI smoke test with `NEXT_CORTEX_LIVE=1 node --test extensions/superpowers-next/test/live-cortex.test.mjs` (POSIX shell; set the environment variable separately on Windows). This does not run model evaluations.
