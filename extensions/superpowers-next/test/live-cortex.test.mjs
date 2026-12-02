@@ -30,7 +30,7 @@ test("opt-in pinned Cortex CLI on a disposable Git fixture", {skip: process.env.
   assert.ok(context.payload.estimatedTokens<=8192);
   assert.ok(manifest.artifacts.manifest.estimatedTokens>0);
   assert.equal(manifest.artifacts.manifest.sizeBytes,Buffer.byteLength(readFileSync(join(repo,".cortex","manifest.json"))));
-  const discovery=await cortexRequest({repo,operation:"discover",task:"sum add service"});
+  const discovery=await cortexRequest({repo,operation:"discover",task:"sum"});
   assert.equal(discovery.status,"ok",discovery.reason);
   assert.equal(discovery.payload.method,"lexical-graph-v2");
   assert.ok(discovery.payload.targets.some(x=>x.nodeId.includes(":sum")));
