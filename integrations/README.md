@@ -1,6 +1,6 @@
 # Optional integrations
 
-Cortex is a public Git submodule pinned to fc3cd08618a2a295b4244514c2541e35299236b8, an experimental hardening commit based on v0.1.7. Initialize with `git submodule update --init integrations/cortex`. No automatic checkout, installation or activation. See extensions/superpowers-next for the isolated opt-in companion. The source is public and the owner authorized publication, but formal redistribution license verification remains open. M0.2 baseline and full runtime integration tests are pending.
+Cortex is a public Git submodule pinned to 6efef9b816886970a8dbb88ef5fdf624b7198003, an experimental hardening commit based on v0.1.7. Initialize with `git submodule update --init integrations/cortex`. No automatic checkout, installation or activation. See extensions/superpowers-next for the isolated opt-in companion. The source is public and the owner authorized publication, but formal redistribution license verification remains open. M0.2 baseline and full runtime integration tests are pending.
 
 Cortex 115/115 test and package build: https://github.com/henrikroschmann/Cortex/actions/runs/46831859040. Native OpenCode V2 integration is opt-in; see the Next installation guide.
 

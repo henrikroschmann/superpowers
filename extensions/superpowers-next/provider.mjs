@@ -7,7 +7,7 @@ import { samePath } from "./paths.mjs";
 import { blockedDiagnostic, ProviderError } from "./diagnostics.mjs";
 import { impactLimits, discoveryLimits } from "./query-limits.mjs";
 
-export const CORTEX_REVISION = "fc3cd08618a2a295b4244514c2541e35299236b8";
+export const CORTEX_REVISION = "6efef9b816886970a8dbb88ef5fdf624b7198003";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");
@@ -190,7 +190,7 @@ export async function cortexRequest({repo, operation, task, symbol, budget, prof
            !Number.isSafeInteger(data.estimatedTokens)||data.estimatedTokens>budget||
            data.directImpact.length+data.indirectImpact.length>limits.maxResults)fail("response_invalid");
         payload={directImpact:data.directImpact,indirectImpact:data.indirectImpact,warnings:data.warnings,
-          confidence:data.confidence,riskLevel:data.riskLevel,coverage:data.coverage,limits:data.limits,estimatedTokens:data.estimatedTokens};
+          confidence:data.confidence,riskLevel:data.riskLevel,riskScope:data.riskScope,coverage:data.coverage,limits:data.limits,estimatedTokens:data.estimatedTokens};
       }
     }
     if (signal?.aborted) throw new ProviderError("cancelled");
