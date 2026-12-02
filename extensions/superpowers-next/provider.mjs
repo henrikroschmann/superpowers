@@ -7,7 +7,7 @@ import { samePath } from "./paths.mjs";
 import { blockedDiagnostic, ProviderError } from "./diagnostics.mjs";
 import { impactLimits, discoveryLimits } from "./query-limits.mjs";
 
-export const CORTEX_REVISION = "6efef9b816886970a8dbb88ef5fdf624b7198003";
+export const CORTEX_REVISION = "a5bb225561d88cad1d34b3919dfdaf072d5e43af";
 const DEFAULT_PROVIDER = fileURLToPath(new URL("../../integrations/cortex/", import.meta.url));
 const MAX_BYTES = 2 * 1024 * 1024;
 const hash = data => createHash("sha256").update(data).digest("hex");
